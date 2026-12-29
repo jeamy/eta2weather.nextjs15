@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ETA2Weather · Heizungs-Cockpit</title>
+<style>
+:root{color-scheme:light;--bg:#eeeee7;--paper:#fbfbf6;--ink:#1d2b27;--muted:#52645b;--line:#cbd2c8;--green:#256246;--mint:#e1eee0;--dark:#203b32;--accent:#d8f6ac;--amber:#745010;--warn:#ffebbe}
+:root[data-theme=dark]{color-scheme:dark;--bg:#16221d;--paper:#1f2c26;--ink:#e7f0e7;--muted:#aebfb4;--line:#42564b;--green:#ace2be;--mint:#294638;--dark:#2b493e;--accent:#d8f6ac;--amber:#ffe4a0;--warn:#493a22}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}a{color:inherit}button,select,input{font:inherit;color:inherit}button,select,input[type=time]{min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--paper);padding:.5rem .75rem}button,select,summary{cursor:pointer}button:hover,select:hover{border-color:var(--green)}:focus-visible{outline:3px solid var(--green);outline-offset:4px}h1,h2,h3,p{margin:0}h2{font-size:1.23rem;letter-spacing:-.03em}small,.muted{color:var(--muted)}small{font-size:.85rem}svg{display:block}section{scroll-margin-top:1rem}
+.shell{max-width:1440px;margin:auto;padding:0 clamp(16px,4vw,60px)}.top{border-bottom:1px solid var(--line);background:var(--paper)}.bar{min-height:76px;display:flex;align-items:center;gap:clamp(16px,4vw,64px)}.brand{font-weight:820;letter-spacing:-.045em;white-space:nowrap;display:flex;align-items:center;gap:10px;text-decoration:none}.mark{width:37px;height:37px;display:grid;place-items:center;background:var(--dark);color:var(--accent);border-radius:11px}.nav{display:flex;gap:clamp(8px,2vw,24px);flex-wrap:wrap}.nav a{min-height:44px;display:flex;align-items:center;text-decoration:none;color:var(--muted);font-size:.9rem;font-weight:650}.nav a:hover{text-decoration:underline;color:var(--ink)}.theme{margin-left:auto;white-space:nowrap}
+main{padding-top:32px!important;padding-bottom:44px!important}.intro{display:flex;align-items:end;justify-content:space-between;gap:22px;margin-bottom:24px}.tag{display:inline-flex;align-items:center;gap:7px;border-radius:999px;background:var(--mint);color:var(--green);padding:.22rem .65rem;font-size:.78rem;font-weight:750}.tag.warn{background:var(--warn);color:var(--amber)}.tag::before{content:'';width:7px;height:7px;border-radius:50%;background:currentColor}h1{font-size:clamp(2rem,4.7vw,4.1rem);line-height:1.02;letter-spacing:-.07em;margin:.55rem 0}.simulation{font-size:.87rem;font-weight:650}.simulation select{display:block;margin-top:4px;width:100%}.banner{padding:.75rem 1rem;margin-bottom:18px;border:1px solid var(--amber);background:var(--warn);color:var(--amber);border-radius:12px}.banner:empty{display:none}
+.grid{display:grid;grid-template-columns:1.42fr 1fr;gap:16px}.card{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:clamp(16px,2.1vw,28px);min-width:0}.hero{background:var(--dark);border-color:var(--dark);color:#fff;position:relative;overflow:hidden}.hero .muted,.hero small{color:#c1d9ca}.hero h2{color:#eaf6ed}.hero-body{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:end;gap:15px;margin-top:20px}.reading{font-size:clamp(2.8rem,5.7vw,5.4rem);font-weight:680;line-height:1;letter-spacing:-.08em;font-variant-numeric:tabular-nums;white-space:nowrap}.reading span{font-size:.38em;letter-spacing:-.04em;color:var(--accent);vertical-align:top}.trend{width:100%;height:auto}.eyebrow{font-size:.72rem;font-weight:750;letter-spacing:.11em;text-transform:uppercase}.row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.stats{display:grid;grid-template-columns:repeat(3, minmax(0,1fr));gap:10px;border-top:1px solid #587467;margin-top:20px;padding-top:13px}.stats strong{display:block;font-variant-numeric:tabular-nums;font-size:clamp(.97rem,2vw,1.35rem)}
+fieldset{border:0;padding:0;margin:16px 0 0;min-width:0}legend{padding:0;font-size:.88rem;font-weight:650;margin-bottom:7px}.choices{display:flex;gap:6px;flex-wrap:wrap}.choice{position:relative;flex:1}.choice input{position:absolute;opacity:0;width:1px;height:1px}.choice span{display:grid;place-items:center;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:.4rem .6rem;font-weight:650;font-size:.85rem}.choice input:checked+span{background:var(--mint);color:var(--green);border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green)}.choice input:focus-visible+span{outline:3px solid var(--green);outline-offset:3px}fieldset:disabled{opacity:.68}.choice input:enabled+span{cursor:pointer}.primary{background:var(--green);color:var(--paper);border-color:var(--green);font-weight:700}button:disabled{opacity:.55;cursor:not-allowed}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.feedback{min-height:2.6em;margin-top:9px;font-size:.88rem;color:var(--muted)}
+.lower{margin-top:16px}.week{display:grid;gap:6px;margin-top:14px}.day{display:grid;grid-template-columns:2.7rem 1fr;gap:8px;align-items:center;font-size:.86rem}.track{height:13px;border-radius:6px;position:relative;background:var(--mint);overflow:hidden}.block{position:absolute;left:var(--left);width:var(--width);height:100%;background:var(--green);border-radius:4px}.axis{display:flex;justify-content:space-between;padding-left:3.2rem;color:var(--muted);font-size:.7rem}.axis span{white-space:nowrap}.sources{margin:.5rem 0 0}.sources div{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.sources dd{margin:0;font-weight:680;text-align:right}.sources dt{color:var(--muted)}details{margin-top:12px;border-top:1px solid var(--line)}summary{min-height:44px;padding:10px 0;font-weight:650}.settings{margin-top:16px}.settings .sources{max-width:700px}dialog{border:1px solid var(--line);border-radius:18px;background:var(--paper);color:var(--ink);padding:24px;width:min(460px,calc(100% - 32px))}dialog::backdrop{background:#10231bc4}.form-row{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}.form-row label{flex:1}.form-row input{display:block;width:100%}.error{color:var(--amber)}.skip{position:absolute;left:1rem;top:1rem;z-index:2;background:var(--paper);padding:10px;transform:translateY(-200%)}.skip:focus{transform:none}
+@media(max-width:850px){.grid{grid-template-columns:1fr}.bar{flex-wrap:wrap;gap:0;min-height:65px;padding-top:8px}.nav{order:3;flex-basis:100%}.nav a{padding-right:7px}.hero-body{grid-template-columns:1fr 1fr}}@media(max-width:540px){.intro{align-items:stretch;flex-direction:column;gap:12px}.simulation{display:flex;align-items:center;gap:8px}.simulation select{width:auto;margin:0;max-width:100%}.hero-body{gap:7px}.reading{font-size:clamp(2.1rem,11vw,3.8rem)}.stats small{font-size:.75rem}.choices{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}.choice{grid-column:span 2}.choice:nth-last-child(-n+2){grid-column:span 3}}
+</style>
+</head>
+<body>
+<a class="skip" href="#uebersicht">Zum Inhalt springen</a>
+<header class="top"><div class="shell bar">
+<a class="brand" href="#uebersicht"><span class="mark" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13h4l3-7 3 12 3-5h3"/></svg></span>ETA2Weather</a>
+<nav class="nav" aria-label="Cockpit"><a href="#heizung">Heizung</a><a href="#zeitplan">Zeitplan</a><a href="#sensoren">Sensoren</a><a href="#einstellungen">Einstellungen</a></nav>
+<button class="theme" id="theme" type="button" aria-pressed="false">Dunkelmodus</button>
+</div></header>
+<main class="shell" id="uebersicht">
+<div class="intro"><div><span class="eyebrow muted">Konzeptansicht · Beispieldaten</span><h1>Heizungs-Cockpit</h1><p class="muted">Raumklima, Anlagenzustand und Zeitplan auf einen Blick.</p></div><label class="simulation">Demo-Zustand<select id="scenario"><option value="ok">Normalbetrieb</option><option value="stale">ETA-Daten veraltet</option><option value="offline">Keine Verbindung</option></select></label></div>
+<div class="banner" id="banner" role="status"></div>
+<div class="grid">
+<section class="card hero" aria-labelledby="klima"><div class="row"><h2 id="klima">Raumklima</h2><small id="climate-time">WiFi · 08:42 Uhr</small></div>
+<div class="hero-body"><div><div class="eyebrow muted">Wohnbereich</div><div class="reading" id="room">21,4 <span>°C</span></div></div><svg id="trend" class="trend" role="img" aria-label="Raumtemperatur steigt seit 6 Uhr langsam" viewBox="0 0 260 91"><path d="M2 62H258M2 27H258" stroke="#587467" stroke-dasharray="3 5"/><path d="M2 65C20 65 29 59 44 61S68 62 81 53 99 57 118 48 137 42 152 42 174 31 189 32 205 27 223 24 241 24 252 17V75H2Z" fill="#d8f6ac" opacity=".1"/><path d="M2 65C20 65 29 59 44 61S68 62 81 53 99 57 118 48 137 42 152 42 174 31 189 32 205 27 223 24 241 24 252 17" fill="none" stroke="#d8f6ac" stroke-width="2.5"/><circle cx="252" cy="17" r="4" fill="#d8f6ac"/><text x="2" y="89" fill="#c1d9ca" font-size="10">06:00</text><text x="215" y="89" fill="#c1d9ca" font-size="10">08:42</text></svg></div>
+<div class="stats"><div><small>Solltemperatur</small><strong>22,0 °C</strong></div><div><small>Außen · WiFi</small><strong id="outside">5,2 °C</strong></div><div><small>Zum Soll fehlen</small><strong id="gap">0,6 °C</strong></div></div></section>
+<section class="card" id="heizung" aria-labelledby="heizung-titel"><div class="row"><h2 id="heizung-titel">Heizbetrieb</h2><span id="status" class="tag">ETA aktuell</span></div><p class="muted" id="current">Aktiv: Automatik</p>
+<fieldset id="mode"><legend>Modus auswählen</legend><div class="choices">
+<label class="choice"><input type="radio" name="mode" value="Automatik" checked><span>Auto</span></label><label class="choice"><input type="radio" name="mode" value="Heizen"><span>Heizen</span></label><label class="choice"><input type="radio" name="mode" value="Kommen"><span>Kommen</span></label><label class="choice"><input type="radio" name="mode" value="Gehen"><span>Gehen</span></label><label class="choice"><input type="radio" name="mode" value="Absenken"><span>Absenken</span></label>
+</div></fieldset><div class="actions"><button class="primary" id="apply" type="button" disabled>Modus übernehmen</button><button id="cancel-override" type="button" hidden>Override beenden</button></div><p id="control-hint" class="feedback" role="status">Eine Auswahl ändert den aktiven Modus erst nach dem Übernehmen.</p>
+</section>
+</div>
+<div class="grid lower">
+<section class="card" id="zeitplan" aria-labelledby="plan-titel"><div class="row"><h2 id="plan-titel">Wochen-Zeitplan</h2><button id="edit-plan" type="button">Montag bearbeiten</button></div><div id="week" class="week"></div><p class="feedback" role="status" id="plan-hint">Vorschau: Ein Zeitfenster bearbeiten.</p></section>
+<section class="card" id="sensoren" aria-labelledby="sensoren-titel"><div class="row"><h2 id="sensoren-titel">Messwerte</h2><small>ETA &amp; WiFi</small></div><dl class="sources"><div><dt>Vorlauf · ETA</dt><dd id="flow">42,3 °C</dd></div><div><dt>Schieber · ETA</dt><dd id="slider">+18 %</dd></div><div><dt>Luftfeuchte innen · WiFi</dt><dd id="humidity">47 %</dd></div></dl><details><summary>Diagnose und Datenquellen</summary><p class="muted" id="diagnostics">Letzte erfolgreiche ETA-Abfrage: 08:42 Uhr. WiFi: 08:42 Uhr.</p></details></section>
+</div>
+<section class="card settings" id="einstellungen"><h2>Einstellungen</h2><p class="muted">Regelparameter von technischen Einstellungen getrennt.</p><dl class="sources"><div><dt>Solltemperatur</dt><dd>22,0 °C</dd></div><div><dt>Minimumtemperatur</dt><dd>18,0 °C</dd></div><div><dt>Delta-Berechnung</dt><dd>Automatisch</dd></div></dl><details><summary>Technische Konfiguration</summary><p class="muted">ETA-Server, Abfrageintervall und Dateipfade gehören hierher, nicht auf den ersten Blick der Übersicht. In dieser Demo sind sie nicht editierbar.</p></details></section>
+</main>
+<dialog id="plan-dialog" aria-labelledby="plan-dialog-title"><form id="plan-form"><h2 id="plan-dialog-title">Heizfenster · Montag</h2><p class="muted">Morgens · im 15-Minuten-Raster</p><div class="form-row"><label>Von<input type="time" id="from" step="900" required></label><label>Bis<input type="time" id="to" step="900" required></label></div><p class="error" id="plan-error" role="alert"></p><div class="actions"><button class="primary" type="submit">Speichern (Demo)</button><button id="close-plan" type="button">Abbrechen</button></div></form></dialog>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const modes = [...document.querySelectorAll('input[name=mode]')];
+let activeMode = 'Automatik';
+let monday = ['06:00', '09:00'];
+const minute = s => Number(s.split(':')[0])*60 + Number(s.split(':')[1]);
+const selected = () => modes.find(r => r.checked).value;
+function theme(dark) { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; el('theme').setAttribute('aria-pressed', String(dark)); }
+let storedTheme; try { storedTheme = localStorage.getItem('eta-cockpit-preview-theme'); } catch { /* optional on file URLs */ }
+theme(storedTheme ? storedTheme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches);
+el('theme').onclick = () => { const dark = document.documentElement.dataset.theme !== 'dark'; theme(dark); try { localStorage.setItem('eta-cockpit-preview-theme', dark ? 'dark' : 'light'); } catch { /* optional */ } };
+function renderMode() {
+  const scenario = el('scenario').value;
+  el('mode').disabled = scenario !== 'ok';
+  el('apply').disabled = scenario !== 'ok' || selected() === activeMode;
+  el('cancel-override').hidden = activeMode === 'Automatik';
+  el('cancel-override').disabled = scenario !== 'ok';
+  el('current').textContent = scenario === 'offline' ? 'Aktiver Modus unbekannt' : `${scenario === 'stale' ? 'Zuletzt bekannt' : 'Aktiv'}: ${activeMode}${activeMode !== 'Automatik' ? ' · manuell (Demo)' : ''}`;
+}
+modes.forEach(r => r.onchange = renderMode);
+el('apply').onclick = () => { activeMode = selected(); renderMode(); el('control-hint').textContent = `Demo: ${activeMode} ist jetzt aktiv. Kein Befehl gesendet.`; };
+el('cancel-override').onclick = () => { activeMode = 'Automatik'; modes[0].checked = true; renderMode(); el('control-hint').textContent = 'Demo: Override beendet. Automatik ist aktiv.'; };
+el('scenario').onchange = () => {
+  const v = el('scenario').value, offline = v === 'offline', warning = v !== 'ok';
+  modes.find(r => r.value === activeMode).checked = true;
+  el('status').textContent = offline ? 'ETA nicht erreichbar' : warning ? 'ETA veraltet' : 'ETA aktuell';
+  el('status').classList.toggle('warn', warning);
+  el('banner').textContent = offline ? 'Keine Verbindung zu ETA oder WiFi. Es werden keine Livewerte angezeigt.' : warning ? 'ETA-Daten veraltet. Die Werte sind zuletzt bekannte Messungen, die Bedienung ist pausiert.' : '';
+  el('control-hint').textContent = warning ? 'Bedienung erst nach einer aktuellen ETA-Abfrage möglich.' : 'Eine Auswahl ändert den aktiven Modus erst nach dem Übernehmen.';
+  el('edit-plan').disabled = warning;
+  el('climate-time').textContent = offline ? 'WiFi · keine Daten' : 'WiFi · 08:42 Uhr';
+  el('trend').style.visibility = offline ? 'hidden' : 'visible';
+  el('room').firstChild.nodeValue = offline ? '– ' : '21,4 ';
+  for (const [id,value] of Object.entries({outside:'5,2 °C',gap:'0,6 °C',flow:'42,3 °C',slider:'+18 %',humidity:'47 %'})) el(id).textContent = offline ? '–' : (warning && (id === 'flow' || id === 'slider')) ? `${value} · veraltet` : value;
+  el('diagnostics').textContent = offline ? 'Keine aktuellen Daten verfügbar.' : warning ? 'ETA zuletzt erfolgreich: 08:18 Uhr (veraltet). WiFi: 08:42 Uhr.' : 'Letzte erfolgreiche ETA-Abfrage: 08:42 Uhr. WiFi: 08:42 Uhr.';
+  renderMode();
+};
+function renderPlan() {
+  el('week').replaceChildren();
+  for (const [i,name] of ['Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag','Sonntag'].entries()) {
+    const slots = [i === 0 ? monday : i < 5 ? ['06:00','09:00'] : ['08:00','11:30'], ['16:00','22:00']];
+    const row = document.createElement('div'); row.className = 'day';
+    const label = document.createElement('span'); label.textContent = name.slice(0,2); label.title = name;
+    const track = document.createElement('div'); track.className = 'track'; track.setAttribute('role','img'); track.setAttribute('aria-label',`${name}: ${slots.map(s=>s.join(' bis ')).join(' und ')}`); track.title = slots.map(s=>s.join('–')).join(', ');
+    for (const [from,to] of slots) { const block = document.createElement('span'); block.className = 'block'; block.style.setProperty('--left',`${minute(from)/14.4}%`); block.style.setProperty('--width',`${(minute(to)-minute(from))/14.4}%`); track.append(block); }
+    row.append(label,track); el('week').append(row);
+  }
+  const axis = document.createElement('div'); axis.className = 'axis'; axis.setAttribute('aria-hidden','true');
+  for (const t of ['00:00','06:00','12:00','18:00','24:00']) { const s = document.createElement('span'); s.textContent = t; axis.append(s); }
+  el('week').append(axis);
+}
+el('edit-plan').onclick = () => { [el('from').value,el('to').value] = monday; el('plan-error').textContent = ''; el('plan-dialog').showModal(); };
+el('close-plan').onclick = () => el('plan-dialog').close();
+el('plan-form').onsubmit = event => {
+  event.preventDefault(); const from = el('from').value, to = el('to').value;
+  if (minute(to) <= minute(from) || minute(to) > 16*60) { el('plan-error').textContent = 'Das Ende muss nach dem Start und spätestens um 16:00 Uhr liegen.'; return; }
+  monday = [from,to]; renderPlan(); el('plan-dialog').close(); el('plan-hint').textContent = `Demo: Montag ${from}–${to} gespeichert. Keine Daten übertragen.`;
+};
+renderMode(); renderPlan();
+</script>
+</body>
+</html>
