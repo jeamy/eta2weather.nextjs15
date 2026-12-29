@@ -1,18 +1,18 @@
 import { Config, ConfigKeys, defaultConfig, TEMP_CALC_CONSTANTS } from '../reader/functions/types-constants/ConfigConstants';
 import { DEFAULT_UPDATE_TIMER, MIN_API_INTERVAL } from '../reader/functions/types-constants/TimerConstants';
 import { defaultNames2Id, EtaConstants, Names2Id } from '../reader/functions/types-constants/Names2IDconstants';
-import { WifiAf83Api } from '../reader/functions/WifiAf83Api';
+import { fetchRealtimeWifi } from '../reader/functions/WifiAf83Api';
 import { WifiAF83Data } from '../reader/functions/types-constants/WifiAf83';
 import { EtaApi } from '../reader/functions/EtaApi';
 import { store, RootState } from '../redux/store';
 import { storeData as storeWifiAf83Data } from '../redux/wifiAf83Slice';
-import { storeData as storeEtaData } from '../redux/etaSlice';
+import { storeConfirmedHeatingMode, storeData as storeEtaData } from '../redux/etaSlice';
 import { storeData as storeConfigData } from '../redux/configSlice';
 import { storeData as storeNames2IdData } from '../redux/names2IdSlice';
-import { findHeatingTimeNode, getAllUris } from '../utils/etaUtils';
+import { findHeatingTimeNode, checkHeatingTime } from '../utils/etaUtils';
 import { createLogger } from '@/utils/logger';
 import { MenuNode } from '@/types/menu';
-import { EtaPos, EtaData, EtaText } from '@/reader/functions/types-constants/EtaConstants';
+import { ETA_MODE_BUTTONS, EtaData, EtaModeButton } from '@/reader/functions/types-constants/EtaConstants';
 import { logData } from '@/utils/logging';
 import { getConfig, getNames2Id, updateConfig } from '@/utils/cache';
 import { getWifiAf83Data } from '@/utils/cache';
@@ -22,17 +22,17 @@ import path from 'path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { calculateNewSliderPosition, calculateTemperatureDiff, updateSliderPosition } from '@/utils/Functions';
 import { parseXML } from '@/reader/functions/EtaData';
-import { parseEtaMenuXml } from '@/reader/functions/etaMenuParser';
+import { parseUsableEtaMenu } from '@/reader/functions/etaMenuParser';
 import { parseNum, parseNumOrZero } from '@/utils/numberParser';
 import { determineControlAction, getManualOverrideDuration, ControlInput } from './controlLogic';
-import { checkHeatingTime } from '@/utils/etaUtils';
 import { HeatingModeCancelledError, setHeatingMode } from './heatingMode';
-import { getEtaModeState } from './etaModeState';
+import { applyModeButtonValue, ConfirmedHeatingMode, getEtaModeState } from './etaModeState';
 import { calculateAutomaticDelta } from './automaticDelta';
 import { getFreshFlowTemperature, getFreshWifiMeasurementTime, getMaxFreshDataAge, hasFreshControlEtaData } from './controlFreshness';
 const getRuntimeRoot = () => process.cwd();
 
 const CONFIG_FILE_PATH = path.resolve(getRuntimeRoot(), process.env.CONFIG_PATH || 'src/config/f_etacfg.json');
+type ModeWrites = Map<string, { button: EtaModeButton; active: boolean }>;
 
 // Export the store getter for API routes
 export function getServerStore() {
@@ -74,6 +74,7 @@ export class BackgroundService {
   private lastEtaUpdate: number | null = null;
   private lastCompleteEtaPoll: number | null = null;
   private lastControlEtaUpdate: number | null = null;
+  private modeWritesDuringPoll: ModeWrites | null = null;
   private wifiRefreshSucceeded = false;
   private pendingAutomaticSwitch = false;
   private lastFullEtaScan: number | null = null;
@@ -81,8 +82,6 @@ export class BackgroundService {
   // Cache for parsed ETA menu and URIs to avoid reparsing when content doesn't change
   private cachedMenuNodes: MenuNode[] | null = null;
   private cachedUris: string[] | null = null;
-  // Menu is loaded once at startup and cached permanently
-  private menuLoadedOnce: boolean = false;
   // Monitoring and housekeeping
   private eventLoopDelayMonitor: ReturnType<typeof monitorEventLoopDelay> | null = null;
   private readonly ETA_CALL_DELAY_MS = parseInt(process.env.ETA_CALL_DELAY_MS || '120', 10);
@@ -104,6 +103,16 @@ export class BackgroundService {
       manualOverride: active,
       manualOverrideTime: active ? now : null,
     };
+  }
+
+  applyConfirmedHeatingMode(confirmation: ConfirmedHeatingMode): void {
+    const { targetButton, buttonIds } = confirmation;
+    if (this.modeWritesDuringPoll) {
+      for (const button of ETA_MODE_BUTTONS) {
+        this.modeWritesDuringPoll.set(buttonIds[button], { button, active: button === targetButton });
+      }
+    }
+    store.dispatch(storeConfirmedHeatingMode(confirmation));
   }
 
   getControlStatus() {
@@ -266,7 +275,6 @@ export class BackgroundService {
             console.log(`${this.getTimestamp()} EtaApi reinitialized due to endpoint change`);
 
             // Clear menu cache and reload menu structure with new endpoint
-            this.menuLoadedOnce = false;
             this.cachedMenuNodes = null;
             this.cachedUris = null;
             this.lastFullEtaScan = null;
@@ -383,30 +391,15 @@ export class BackgroundService {
       // Run cleanup before loading new data
       await this.cleanupOldData();
 
-      // Create EtaApi instance if not exists
+      if (currentConfig[ConfigKeys.S_ETA] !== this.config[ConfigKeys.S_ETA]) return;
       if (!this.etaApi || this.etaApi.disposed) {
-        try {
-          // Dispose old instance if it exists and is not already disposed
-          if (this.etaApi && !this.etaApi.disposed) {
-            this.etaApi.dispose();
-          }
-          this.etaApi = new EtaApi(currentConfig[ConfigKeys.S_ETA]);
-        } catch (e) {
-          console.error(`${this.getTimestamp()} Failed to create EtaApi instance:`, e);
-          throw e;
-        }
+        this.etaApi = new EtaApi(currentConfig[ConfigKeys.S_ETA]);
       }
 
-      // Load menu only once at startup (menu structure doesn't change)
-      if (!this.menuLoadedOnce) {
-        await this.loadMenuStructure();
-        this.menuLoadedOnce = true;
-      }
-
-      // Get URIs from cached menu
-      if (!this.cachedUris || this.cachedUris.length === 0) {
-        throw new Error('Menu structure not loaded, cannot fetch data');
-      }
+      // Failed/empty menus leave the cache empty. The existing poll interval
+      // retries them, without another timer or a tight loop here.
+      if (!this.cachedUris?.length) await this.loadMenuStructure(this.etaApi, currentConfig[ConfigKeys.S_ETA]);
+      if (!this.cachedUris?.length) throw new Error('No usable ETA menu cached');
       const allUris = this.cachedUris;
       const shouldFullEtaScan = this.shouldRunFullEtaScan();
       const uris = shouldFullEtaScan ? allUris : this.getBackgroundEtaUris();
@@ -421,6 +414,8 @@ export class BackgroundService {
       // Fetch data in batches using EtaApi with timeout/retry
       this.logger.info(`Fetching ETA data (${shouldFullEtaScan ? 'full scan' : 'control subset'}: ${uris.length}/${allUris.length} URIs)`);
       const existingEtaData = (store.getState() as RootState).eta.data || {};
+      const modeWrites: ModeWrites = new Map();
+      this.modeWritesDuringPoll = modeWrites;
       const menuData: EtaData = shouldFullEtaScan ? {} : { ...existingEtaData };
       const freshEtaData: EtaData = {};
       const batchSize = 5; // Process 5 URIs at a time
@@ -558,6 +553,19 @@ export class BackgroundService {
         completeControlAt = null;
       }
 
+      // A scan overlapping a confirmed mode switch may contain the old or
+      // partially switched button states. Keep the confirmation, but don't
+      // treat it as a fresh control read. Unrelated poll values still apply.
+      if (modeWrites.size > 0) {
+        const latestEtaData = store.getState().eta.data;
+        for (const [uri, { button, active }] of modeWrites) {
+          const entry = menuData[uri] ?? latestEtaData[uri];
+          if (entry?.short === button) menuData[uri] = applyModeButtonValue(entry, active);
+        }
+        completeControlAt = null;
+      }
+      this.modeWritesDuringPoll = null;
+
       // Quick win: store ETA data in Redux
       try {
         store.dispatch(storeEtaData(menuData));
@@ -573,13 +581,11 @@ export class BackgroundService {
       if (fetchedCount > 0) this.lastEtaUpdate = Date.now();
 
       // Load WiFi AF83 data
-      const wifiApi = new WifiAf83Api();
       let freshWifiData = true;
-      const allData = await getWifiAf83Data(() => wifiApi.getAllRealtime(), undefined, {
+      const allData = await getWifiAf83Data(fetchRealtimeWifi, undefined, {
         forceRefresh: true,
         onFallback: () => { freshWifiData = false; },
-      })
-        .finally(() => wifiApi.dispose());
+      });
       this.wifiRefreshSucceeded = false;
 
       // Extract and validate temperature values
@@ -648,6 +654,7 @@ export class BackgroundService {
       console.error(`${this.getTimestamp()} Error loading and storing data:`, error);
       throw error;
     } finally {
+      this.modeWritesDuringPoll = null;
       this.isUpdating = false;
     }
   }
@@ -1063,17 +1070,7 @@ export class BackgroundService {
             onApplied: (buttonIds) => {
               this.lastTempState = result.newState;
               this.pendingAutomaticSwitch = false;
-              const updatedEtaData = { ...store.getState().eta.data };
-              for (const [button, uri] of Object.entries(buttonIds)) {
-                if (!updatedEtaData[uri]) continue;
-                const isActive = button === targetButtonName;
-                updatedEtaData[uri] = {
-                  ...updatedEtaData[uri],
-                  value: isActive ? EtaPos.EIN : EtaPos.AUS,
-                  strValue: isActive ? EtaText.EIN : EtaText.AUS,
-                };
-              }
-              store.dispatch(storeEtaData(updatedEtaData));
+              this.applyConfirmedHeatingMode({ targetButton: targetButtonName, buttonIds });
             },
           });
 
@@ -1135,7 +1132,6 @@ export class BackgroundService {
           this.etaApi.dispose();
         }
         this.etaApi = new EtaApi(newEtaEndpoint);
-        this.menuLoadedOnce = false;
         this.cachedMenuNodes = null;
         this.cachedUris = null;
         this.lastFullEtaScan = null;
@@ -1227,60 +1223,20 @@ export class BackgroundService {
     }
   }
 
-  /**
-   * Load menu structure once at startup (menu doesn't change during runtime)
-   */
-  private async loadMenuStructure(): Promise<void> {
-    console.log(`${this.getTimestamp()} Loading ETA menu structure (one-time operation)...`);
-
-    if (!this.etaApi) {
-      throw new Error('EtaApi not initialized');
+  private async loadMenuStructure(api: EtaApi, endpoint: string): Promise<void> {
+    this.logger.info('Loading ETA menu structure');
+    const response = await api.getMenu();
+    if (response.error || !response.result?.trim()) {
+      throw new Error(response.error || 'No ETA menu data received');
     }
-
-    // Add timeout with AbortController for getMenu
-    const menuController = new AbortController();
-    const menuTimeout = setTimeout(() => {
-      this.activeTimeouts.delete(menuTimeout);
-      menuController.abort();
-    }, 8000);
-    this.activeTimeouts.add(menuTimeout);
-
-    let menuResponse: any;
-    try {
-      menuResponse = await this.etaApi.getMenu(menuController.signal);
-    } finally {
-      clearTimeout(menuTimeout);
-      this.activeTimeouts.delete(menuTimeout);
+    const { nodes, uris } = parseUsableEtaMenu(response.result);
+    // Do not publish a menu from an endpoint that was replaced mid-request.
+    if (this.etaApi !== api || api.disposed || this.config[ConfigKeys.S_ETA] !== endpoint) {
+      throw new Error('ETA source changed while loading the menu');
     }
-
-    if (menuResponse.error || !menuResponse.result) {
-      throw new Error(menuResponse.error || 'No ETA menu data received');
-    }
-
-    const menuXml = menuResponse.result as string;
-    const menuNodes = parseEtaMenuXml(menuXml);
-    this.cachedMenuNodes = menuNodes;
-
-    // Get all URIs from the menu tree
-    console.log(`${this.getTimestamp()} Extracting URIs from menu tree...`);
-
-    // Count all nodes before filtering
-    const countAllUris = (nodes: MenuNode[]): number => {
-      let count = 0;
-      const countNode = (node: MenuNode) => {
-        if (node.uri) count++;
-        node.children?.forEach(countNode);
-      };
-      nodes.forEach(countNode);
-      return count;
-    };
-
-    const totalUris = countAllUris(menuNodes);
-    const uris = getAllUris(menuNodes);
+    this.cachedMenuNodes = nodes;
     this.cachedUris = uris;
-
-    console.log(`${this.getTimestamp()} ✓ Menu structure loaded: ${uris.length} endpoint URIs (filtered out ${totalUris - uris.length} category URIs)`);
-    console.log(`${this.getTimestamp()} ✓ Menu will be reused for all subsequent data fetches`);
+    this.logger.info(`Loaded ETA menu with ${uris.length} variable URIs`);
   }
 
   async stop() {
@@ -1363,7 +1319,6 @@ export class BackgroundService {
     this.cachedMenuNodes = null;
     this.cachedUris = null;
     this.lastFullEtaScan = null;
-    this.menuLoadedOnce = false;
     console.log(`${this.getTimestamp()} Cleared menu cache`);
 
     this.isRunning = false;

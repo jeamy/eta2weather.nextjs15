@@ -47,9 +47,13 @@ export const WIFIAF83_CACHE_KEY = 'wifiaf83_data';
 export const NAMES2ID_CACHE_KEY = 'names2id_config';
 
 const CONFIG_PATH = path.resolve(process.cwd(), process.env.CONFIG_PATH || 'src/config/f_etacfg.json');
+// The fallback marker belongs to this refresh, even if a newer refresh starts
+// before all of its waiters resume.
+type WifiRefresh = Promise<any> & { usedFallback?: boolean };
+
 const shared = globalThis as typeof globalThis & {
     __ETA2WEATHER_CONFIG_WRITE_CHAIN__?: Promise<void>;
-    __ETA2WEATHER_WIFI_REFRESH__?: Promise<any> | null;
+    __ETA2WEATHER_WIFI_REFRESH__?: WifiRefresh | null;
     __ETA2WEATHER_WIFI_FALLBACK__?: boolean;
     __ETA2WEATHER_CONFIG_CACHE__?: Cache<any>;
     __ETA2WEATHER_WIFI_CACHE__?: Cache<any>;
@@ -255,55 +259,74 @@ async function readWifiAf83File(): Promise<any> {
     }
 }
 
+function waitForWifiRefresh(refresh: WifiRefresh, signal: AbortSignal): Promise<any> {
+    let onAbort: () => void;
+    return new Promise((resolve, reject) => {
+        onAbort = () => reject(new DOMException('WiFi request aborted', 'AbortError'));
+        signal.addEventListener('abort', onAbort, { once: true });
+        // Observe the shared rejection even if this caller has already stopped waiting.
+        refresh.then(resolve, reject);
+    }).finally(() => signal.removeEventListener('abort', onAbort));
+}
+
 export async function getWifiAf83Data(
-    fetchFn: (signal?: AbortSignal) => Promise<any>,
+    fetchFn: () => Promise<any>,
     signal?: AbortSignal,
     options: { forceRefresh?: boolean; onFallback?: () => void } = {},
 ) {
-    // Try to get data from cache first
-    const cachedData = wifiaf83Cache.get(WIFIAF83_CACHE_KEY);
+    if (signal?.aborted) throw new DOMException('WiFi request aborted', 'AbortError');
 
+    const cachedData = wifiaf83Cache.get(WIFIAF83_CACHE_KEY);
     if (cachedData && !options.forceRefresh) {
         if (shared.__ETA2WEATHER_WIFI_FALLBACK__) options.onFallback?.();
         return cachedData;
     }
 
-    try {
-        if (!shared.__ETA2WEATHER_WIFI_REFRESH__) {
-            shared.__ETA2WEATHER_WIFI_REFRESH__ = (async () => {
-                const response = await fetchFn(signal);
-                if (!response || response.code !== 0) {
-                    throw new Error(`Failed to fetch WifiAf83 data: ${response?.msg || 'Unknown error'}`);
+    if (!shared.__ETA2WEATHER_WIFI_REFRESH__) {
+        // The shared operation owns the upstream request and commits its result once.
+        // A caller's AbortSignal applies only to its own wait, never to this task.
+        const refresh: WifiRefresh = Promise.resolve().then(async () => {
+            try {
+                const response = await fetchFn();
+                if (!response || response.code !== 0 || !response.data ||
+                    typeof response.data !== 'object' || Array.isArray(response.data)) {
+                    throw new Error('Invalid data from WiFi API');
                 }
                 wifiaf83Cache.set(WIFIAF83_CACHE_KEY, response.data);
                 shared.__ETA2WEATHER_WIFI_FALLBACK__ = false;
                 await updateWifiAf83File(response.data);
                 return response.data;
-            })().finally(() => {
+            } catch (error) {
+                if (cachedData) {
+                    console.log('Using cached data after WiFi refresh failure');
+                    refresh.usedFallback = true;
+                    shared.__ETA2WEATHER_WIFI_FALLBACK__ = true;
+                    return cachedData;
+                }
+
+                const fileData = await readWifiAf83File();
+                if (fileData && Object.keys(fileData).length > 0) {
+                    console.log('Using file data as fallback');
+                    refresh.usedFallback = true;
+                    shared.__ETA2WEATHER_WIFI_FALLBACK__ = true;
+                    wifiaf83Cache.set(WIFIAF83_CACHE_KEY, fileData);
+                    return fileData;
+                }
+                throw error;
+            }
+        }).finally(() => {
+            if (shared.__ETA2WEATHER_WIFI_REFRESH__ === refresh) {
                 shared.__ETA2WEATHER_WIFI_REFRESH__ = null;
-            });
-        }
-        return await shared.__ETA2WEATHER_WIFI_REFRESH__;
-    } catch (error) {
-        if (cachedData) {
-            console.log('Using cached data after WiFi refresh failure');
-            shared.__ETA2WEATHER_WIFI_FALLBACK__ = true;
-            options.onFallback?.();
-            return cachedData;
-        }
-
-        // If no cache and error is not rate limit, try file as last resort
-        const fileData = await readWifiAf83File();
-        if (fileData && Object.keys(fileData).length > 0) {
-            console.log('Using file data as fallback');
-            options.onFallback?.();
-            shared.__ETA2WEATHER_WIFI_FALLBACK__ = true;
-            wifiaf83Cache.set(WIFIAF83_CACHE_KEY, fileData);
-            return fileData;
-        }
-
-        throw error;
+            }
+        });
+        shared.__ETA2WEATHER_WIFI_REFRESH__ = refresh;
     }
+
+    const refresh = shared.__ETA2WEATHER_WIFI_REFRESH__;
+    const data = await (signal ? waitForWifiRefresh(refresh, signal) : refresh);
+    if (signal?.aborted) throw new DOMException('WiFi request aborted', 'AbortError');
+    if (refresh.usedFallback) options.onFallback?.();
+    return data;
 }
 
 export async function getNames2Id(forceRefresh = false): Promise<Names2Id> {

@@ -1,7 +1,9 @@
+import strictAssert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import type { DatabaseService } from './sqliteService';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(`FAIL: ${message}`);
@@ -64,6 +66,94 @@ function createPreviousYearDatabase(filePath: string, timestamp: string, year: n
   }
 }
 
+function schemaSnapshot(db: Database.Database): unknown[] {
+  return db.prepare('SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY name').all();
+}
+
+async function testMigrationRollbackAndRestart(service: DatabaseService, filename: string): Promise<void> {
+  const fixture = new Database(filename);
+  try {
+    fixture.exec(`
+      CREATE TABLE config_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL,
+        year INTEGER NOT NULL, month INTEGER NOT NULL, day INTEGER NOT NULL,
+        hour INTEGER NOT NULL, minute INTEGER NOT NULL, data TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(year, month, day, hour, minute)
+      );
+      CREATE TABLE temp_diff_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL UNIQUE,
+        diff REAL NOT NULL, slider_position INTEGER, t_soll REAL, t_delta REAL, indoor_temp REAL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      CREATE INDEX idx_temp_diff_timestamp ON temp_diff_logs(timestamp);
+      CREATE TABLE migration_metadata (
+        key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+      );
+      INSERT INTO config_logs VALUES (7, '2025-01-02T03:04:36Z', 2025, 1, 2, 3, 4, '{"legacy":true}', '2025-01-02 03:04:36');
+      INSERT INTO temp_diff_logs VALUES (9, '2025-01-02T03:04:36Z', 1.5, 4, 20, 2, 19.5, '2025-01-02 03:04:36');
+      INSERT INTO migration_metadata VALUES ('schema_version', '1', '2025-01-02 03:04:36');
+      -- Fail the last write, after both table rebuilds have executed.
+      CREATE TRIGGER fail_schema_version BEFORE INSERT ON migration_metadata
+      WHEN NEW.key = 'schema_version' BEGIN SELECT RAISE(ABORT, 'simulated migration failure'); END;
+    `);
+    const oldSchema = schemaSnapshot(fixture);
+    const configRows = fixture.prepare('SELECT * FROM config_logs').all() as Record<string, unknown>[];
+    const tempDiffRows = fixture.prepare('SELECT * FROM temp_diff_logs').all();
+    const metadataRows = fixture.prepare('SELECT * FROM migration_metadata').all();
+
+    await strictAssert.rejects(service.initialize(), /simulated migration failure/);
+    strictAssert.throws(() => service.getDatabase(), /Database not initialized/);
+    strictAssert.equal(service.getCurrentYear(), null);
+    strictAssert.deepEqual(schemaSnapshot(fixture), oldSchema);
+    strictAssert.deepEqual(fixture.prepare('SELECT * FROM config_logs').all(), configRows);
+    strictAssert.deepEqual(fixture.prepare('SELECT * FROM temp_diff_logs').all(), tempDiffRows);
+    strictAssert.deepEqual(fixture.prepare('SELECT * FROM migration_metadata').all(), metadataRows);
+    fixture.exec('DROP TRIGGER fail_schema_version');
+
+    // Retry without resetting the singleton, then close and reopen as on restart.
+    await service.initialize();
+    await service.close();
+    await service.initialize();
+    const migrated = service.getDatabase();
+    strictAssert.deepEqual(migrated.prepare('SELECT * FROM config_logs').all(), configRows.map(row => ({ ...row, second: 36 })));
+    strictAssert.deepEqual(migrated.prepare('SELECT * FROM temp_diff_logs').all(), tempDiffRows);
+    strictAssert.equal(migrated.prepare("SELECT type FROM pragma_table_info('temp_diff_logs') WHERE name = 'slider_position'").pluck().get(), 'REAL');
+    strictAssert.equal(migrated.prepare("SELECT tbl_name FROM sqlite_schema WHERE name = 'idx_temp_diff_timestamp'").pluck().get(), 'temp_diff_logs');
+    strictAssert.equal(migrated.prepare("SELECT value FROM migration_metadata WHERE key = 'schema_version'").pluck().get(), '2');
+    strictAssert.equal(migrated.prepare("SELECT count(*) FROM sqlite_schema WHERE name IN ('config_logs_old', 'temp_diff_logs_old')").pluck().get(), 0);
+    assert(true, 'failed schema migration rolls back both rebuilds and metadata; retry and restart retain the migrated data');
+  } finally {
+    fixture.close();
+  }
+}
+
+async function testInterruptedMigrationLeftovers(service: DatabaseService, filename: string): Promise<void> {
+  await service.close();
+  const fixture = new Database(filename);
+  try {
+    fixture.exec(`
+      ALTER TABLE config_logs RENAME TO config_logs_old;
+      CREATE TABLE temp_diff_logs_old AS SELECT * FROM temp_diff_logs;
+    `);
+    const oldSchema = schemaSnapshot(fixture);
+    const strandedConfig = fixture.prepare('SELECT * FROM config_logs_old').all();
+    const strandedTempDiff = fixture.prepare('SELECT * FROM temp_diff_logs_old').all();
+    const retainedTempDiff = fixture.prepare('SELECT * FROM temp_diff_logs').all();
+    const metadata = fixture.prepare('SELECT * FROM migration_metadata').all();
+    await strictAssert.rejects(service.initialize(), /migration blocked.*config_logs_old, temp_diff_logs_old.*Back up/);
+    strictAssert.throws(() => service.getDatabase(), /Database not initialized/);
+    strictAssert.deepEqual(schemaSnapshot(fixture), oldSchema);
+    strictAssert.deepEqual(fixture.prepare('SELECT * FROM config_logs_old').all(), strandedConfig);
+    strictAssert.deepEqual(fixture.prepare('SELECT * FROM temp_diff_logs_old').all(), strandedTempDiff);
+    strictAssert.deepEqual(fixture.prepare('SELECT * FROM temp_diff_logs').all(), retainedTempDiff);
+    strictAssert.deepEqual(fixture.prepare('SELECT * FROM migration_metadata').all(), metadata);
+    assert(true, 'existing migration leftovers block startup without changing schema, rows, or metadata');
+  } finally {
+    fixture.close();
+  }
+}
+
 async function main(): Promise<void> {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eta2weather-db-integration-'));
   const originalCwd = process.cwd();
@@ -77,6 +167,10 @@ async function main(): Promise<void> {
   const service = DatabaseService.getInstance();
 
   try {
+  const filename = path.join(tempDir, `eta2weather_${new Date().getFullYear()}.db`);
+  await testMigrationRollbackAndRestart(service, filename);
+  await testInterruptedMigrationLeftovers(service, filename);
+  fs.unlinkSync(filename); // Keep the remaining checks on a freshly created temporary database.
   await service.initialize();
 
   const boundaryEnd = new Date(new Date().getFullYear(), 0, 1, 12, 0, 0, 0);

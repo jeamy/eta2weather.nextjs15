@@ -55,25 +55,29 @@ export class DatabaseService {
         const dbPath = this.getDbPath(year);
         const dbExists = fs.existsSync(dbPath);
 
-        // Close current DB if switching
-        if (this.currentDb && this.currentYear !== year) {
-            this.detachAllYears();
-            this.currentDb.close();
-            this.attachedDbs.clear();
+        const db = new Database(dbPath);
+        try {
+            db.pragma('journal_mode = WAL');
+            db.pragma('synchronous = NORMAL');
+            db.pragma('page_size = 8192');
+            db.pragma('cache_size = -64000');
+            db.pragma('mmap_size = 268435456');
+
+            // Commit schema setup, both migrations, and the version marker together.
+            db.transaction(() => this.initializeSchema(db)).immediate();
+
+            if (this.currentDb) {
+                this.detachAllYears();
+                this.currentDb.close();
+            }
+        } catch (error) {
+            db.close();
+            throw error;
         }
 
-        this.currentDb = new Database(dbPath);
+        // Do not publish a connection until migration succeeds; the next call can retry.
+        this.currentDb = db;
         this.currentYear = year;
-
-        // Configure DB
-        this.currentDb.pragma('journal_mode = WAL');
-        this.currentDb.pragma('synchronous = NORMAL');
-        this.currentDb.pragma('page_size = 8192');
-        this.currentDb.pragma('cache_size = -64000');
-        this.currentDb.pragma('mmap_size = 268435456');
-
-        // Always initialize/migrate schema. Existing DBs may have been created by older versions.
-        this.initializeSchema();
         if (!dbExists) {
             console.log(`[${new Date().toISOString()}] Created new DB for year ${year}: ${dbPath}`);
         }
@@ -114,10 +118,20 @@ export class DatabaseService {
         }
     }
 
-    private initializeSchema(): void {
-        if (!this.currentDb) throw new Error('Database not connected');
+    private initializeSchema(db: Database.Database): void {
+        const leftovers = db.prepare(`
+            SELECT name FROM main.sqlite_schema
+            WHERE type = 'table' AND name COLLATE NOCASE IN ('config_logs_old', 'temp_diff_logs_old')
+            ORDER BY name
+        `).pluck().all();
+        if (leftovers.length > 0) {
+            throw new Error(
+                `SQLite migration blocked in ${db.name}: found ${leftovers.join(', ')} from a possible interrupted migration. ` +
+                'No schema changes were made. Back up this database and reconcile these tables manually before retrying.',
+            );
+        }
 
-        this.currentDb.exec(`
+        db.exec(`
             CREATE TABLE IF NOT EXISTS ecowitt_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 timestamp TEXT NOT NULL,
@@ -188,27 +202,25 @@ export class DatabaseService {
                 updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
             );
         `);
-        this.migrateConfigLogs();
-        this.migrateTempDiffLogs();
-        this.currentDb.prepare(`
+        this.migrateConfigLogs(db);
+        this.migrateTempDiffLogs(db);
+        db.prepare(`
             INSERT OR REPLACE INTO migration_metadata (key, value, updated_at)
             VALUES ('schema_version', ?, CURRENT_TIMESTAMP)
         `).run(SCHEMA_VERSION);
     }
 
-    private getTableColumns(table: string): Array<{ name: string; type: string }> {
-        if (!this.currentDb) throw new Error('Database not connected');
-        return this.currentDb.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string; type: string }>;
+    private getTableColumns(db: Database.Database, table: string): Array<{ name: string; type: string }> {
+        return db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string; type: string }>;
     }
 
-    private migrateConfigLogs(): void {
-        if (!this.currentDb) throw new Error('Database not connected');
-        const columns = this.getTableColumns('config_logs');
+    private migrateConfigLogs(db: Database.Database): void {
+        const columns = this.getTableColumns(db, 'config_logs');
         if (!columns.length || columns.some(column => column.name === 'second')) {
             return;
         }
 
-        this.currentDb.exec(`
+        db.exec(`
             ALTER TABLE config_logs RENAME TO config_logs_old;
             CREATE TABLE config_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -232,14 +244,13 @@ export class DatabaseService {
         `);
     }
 
-    private migrateTempDiffLogs(): void {
-        if (!this.currentDb) throw new Error('Database not connected');
-        const sliderColumn = this.getTableColumns('temp_diff_logs').find(column => column.name === 'slider_position');
+    private migrateTempDiffLogs(db: Database.Database): void {
+        const sliderColumn = this.getTableColumns(db, 'temp_diff_logs').find(column => column.name === 'slider_position');
         if (!sliderColumn || sliderColumn.type.toUpperCase() === 'REAL') {
             return;
         }
 
-        this.currentDb.exec(`
+        db.exec(`
             ALTER TABLE temp_diff_logs RENAME TO temp_diff_logs_old;
             CREATE TABLE temp_diff_logs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

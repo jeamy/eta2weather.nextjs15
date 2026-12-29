@@ -1,11 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MenuNode } from '@/types/menu';
 import { useEtaData } from '@/hooks/useEtaData';
-// No formatted value display here
 import { API } from '@/constants/apiPaths';
-import { ParsedXmlData } from '@/reader/functions/types-constants/EtaConstants';
 import { useToast } from '@/components/ToastProvider';
-import { commitTimeWindowEdits, removeConfirmedWindowEdits } from '@/utils/zeitfensterSave';
+import { applyTimeWindowPatch, commitTimeWindowEdits, readTimeWindow, removeConfirmedWindowEdits, type TimeWindowEdit } from '@/utils/zeitfensterSave';
+import { DAY_END_INDEX, validateTimeWindow, type TimeWindowRange } from '@/utils/zeitfensterValidation';
 import { findHeatingTimeNode } from '@/utils/etaUtils';
 
 interface ZeitfensterTabProps {
@@ -20,24 +19,8 @@ function isZeitfensterNode(n: MenuNode): boolean {
   return /^Zeitfenster\s+[1-3]$/.test(n.name);
 }
 
-const parseRange = (raw?: string) => {
-  const m = raw?.match(/^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$/);
-  if (m) {
-    const [, h1, m1, h2, m2] = m;
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    return { start: `${pad(parseInt(h1, 10))}:${m1}`, end: `${pad(parseInt(h2, 10))}:${m2}` };
-  }
-  return { start: '06:00', end: '08:00' };
-};
-
-const timeToIndex = (t: string) => {
-  const [hh, mm] = t.split(':').map(Number);
-  const total = hh * 60 + mm;
-  return Math.max(0, Math.min(96, Math.round(total / 15)));
-};
-
 const indexToTime = (idx: number) => {
-  const clamped = Math.max(0, Math.min(96, Math.round(idx)));
+  const clamped = Math.max(0, Math.min(DAY_END_INDEX, Math.round(idx)));
   const total = clamped * 15;
   const hh = Math.floor(total / 60);
   const mm = total % 60;
@@ -45,15 +28,15 @@ const indexToTime = (idx: number) => {
   return `${pad(hh)}:${pad(mm)}`;
 };
 
-async function saveZeitfenster(uri: string, current: ParsedXmlData | undefined, start: string, end: string) {
-  const begin = timeToIndex(start);
-  const endIdx = timeToIndex(end);
-  const isDisabled = begin === 0 && endIdx === 0; // 00:00–00:00 => inaktiv
-  if (!isDisabled && endIdx <= begin) throw new Error('Ende muss nach Beginn liegen');
+async function saveZeitfenster({ uri, current, start, end }: TimeWindowEdit) {
+  const validation = validateTimeWindow({ start, end });
+  if (!validation.valid) throw new Error(validation.error);
+  if (!current || !readTimeWindow(current)) throw new Error('Keine aktuellen ETA-Daten');
+  const { begin, end: endIdx } = validation;
   const res = await fetch(API.ETA_UPDATE, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id: uri, value: current?.value ?? '0', begin: String(begin), end: String(endIdx) })
+    body: JSON.stringify({ id: uri, value: current.value, begin: String(begin), end: String(endIdx) })
   });
   const json = await res.json();
   if (!res.ok || json?.error) {
@@ -64,27 +47,21 @@ async function saveZeitfenster(uri: string, current: ParsedXmlData | undefined, 
 // Timeline (0–24h) for a day's windows
 const DayTimeline: React.FC<{
   windows: MenuNode[];
-  values: Record<string, ParsedXmlData | undefined>;
-  edited: Record<string, { start: string; end: string }>;
+  ranges: Record<string, TimeWindowRange | undefined>;
+  lockedUris: ReadonlySet<string>;
   onChange: (uri: string, start: string, end: string) => void;
-}> = ({ windows, values, edited, onChange }) => {
+}> = ({ windows, ranges, lockedUris, onChange }) => {
   const barRef = useRef<HTMLDivElement>(null);
-  const segments = useMemo(() => {
-    return windows
-      .map((w) => {
-        const data = values[w.uri];
-        const base = parseRange(data?.strValue || data?.value);
-        const start = edited[w.uri]?.start ?? base.start;
-        const end = edited[w.uri]?.end ?? base.end;
-        const b = timeToIndex(start);
-        const e = timeToIndex(end);
-        if (e <= b) return null;
-        const left = (b / 96) * 100;
-        const width = ((e - b) / 96) * 100;
-        return { left, width, start, end, uri: w.uri, b, e };
-      })
-      .filter(Boolean) as { left: number; width: number; start: string; end: string; uri: string; b: number; e: number }[];
-  }, [windows, values, edited]);
+  const segments = useMemo(() => windows.flatMap(({ uri }) => {
+    const range = ranges[uri];
+    if (!range) return [];
+    const validation = validateTimeWindow(range);
+    if (!validation.valid || validation.end === validation.begin) return [];
+    const { begin: b, end: e } = validation;
+    const left = (b / DAY_END_INDEX) * 100;
+    const width = ((e - b) / DAY_END_INDEX) * 100;
+    return [{ left, width, ...range, uri, b, e }];
+  }), [windows, ranges]);
 
   type DragType = 'left' | 'right' | 'move';
   const [drag, setDrag] = useState<null | {
@@ -106,8 +83,9 @@ const DayTimeline: React.FC<{
       const next = { ...prev, [uri]: true };
       setTimeout(() => {
         setBump(p => {
-          const { [uri]: _removed, ...rest } = p;
-          return rest;
+          const next = { ...p };
+          delete next[uri];
+          return next;
         });
       }, 160);
       return next;
@@ -119,7 +97,7 @@ const DayTimeline: React.FC<{
     if (!rect) return 0;
     const rel = Math.min(Math.max(clientX - rect.left, 0), rect.width);
     const ratio = rect.width === 0 ? 0 : rel / rect.width;
-    return Math.round(ratio * 96);
+    return Math.round(ratio * DAY_END_INDEX);
   };
 
   useEffect(() => {
@@ -134,7 +112,7 @@ const DayTimeline: React.FC<{
         if (unclamped < leftLimit || unclamped > drag.endIdx - 1) triggerBump(drag.uri);
         onChange(drag.uri, indexToTime(newStart), indexToTime(drag.endIdx));
       } else if (drag.type === 'right') {
-        const rightLimit = drag.rightLimit ?? 96;
+        const rightLimit = drag.rightLimit ?? DAY_END_INDEX;
         const unclamped = idx;
         const newEnd = Math.max(Math.min(rightLimit, idx), drag.startIdx + 1);
         if (unclamped > rightLimit || unclamped < drag.startIdx + 1) triggerBump(drag.uri);
@@ -143,7 +121,7 @@ const DayTimeline: React.FC<{
         const span = drag.endIdx - drag.startIdx;
         let newStart = idx - (drag.grabOffset ?? 0);
         const leftLimit = drag.leftLimit ?? 0;
-        const rightLimit = (drag.rightLimit ?? 96) - span;
+        const rightLimit = (drag.rightLimit ?? DAY_END_INDEX) - span;
         const unclamped = newStart;
         newStart = Math.min(Math.max(leftLimit, newStart), rightLimit);
         if (unclamped < leftLimit || unclamped > rightLimit) triggerBump(drag.uri);
@@ -173,7 +151,7 @@ const DayTimeline: React.FC<{
     window.addEventListener('pointerup', handleUp, { once: true });
     window.addEventListener('pointercancel', handleCancel, { once: true });
     return () => {
-      window.removeEventListener('pointermove', handleMove as any);
+      window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
       window.removeEventListener('pointercancel', handleCancel);
     };
@@ -198,23 +176,24 @@ const DayTimeline: React.FC<{
         {segments.map((s, i) => (
           <div
             key={`seg-${i}`}
-            className={`group absolute top-0 bottom-0 bg-primary cursor-grab ${bump[s.uri] ? 'timeline-shake' : ''}`}
+            className={`group absolute top-0 bottom-0 bg-primary ${lockedUris.has(s.uri) ? 'cursor-not-allowed' : 'cursor-grab'} ${bump[s.uri] ? 'timeline-shake' : ''}`}
             style={{ left: `${s.left}%`, width: `${s.width}%` }}
             tabIndex={0}
             aria-label={`${s.start} – ${s.end}`}
             onPointerDown={(e) => {
+              if (lockedUris.has(s.uri)) return;
               if (e.cancelable) e.preventDefault();
               const idx = pxToIndex(e.clientX);
               const grabOffset = idx - s.b; // distance from start edge in indices
               const others = segments.filter(o => o.uri !== s.uri);
               const leftLimit = Math.max(0, ...[0, ...others.filter(o => o.e <= s.b).map(o => o.e)]);
-              const rightLimit = Math.min(96, ...[96, ...others.filter(o => o.b >= s.e).map(o => o.b)]);
+              const rightLimit = Math.min(DAY_END_INDEX, ...others.filter(o => o.b >= s.e).map(o => o.b));
               downRef.current = { uri: s.uri, idx, time: performance.now() };
               setDrag({ uri: s.uri, type: 'move', startIdx: s.b, endIdx: s.e, grabOffset, leftLimit, rightLimit });
             }}
           >
             <div
-              className="absolute inset-y-0 left-0 w-2 cursor-ew-resize"
+              className={`absolute inset-y-0 left-0 w-2 ${lockedUris.has(s.uri) ? 'hidden' : 'cursor-ew-resize'}`}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 if (e.cancelable) e.preventDefault();
@@ -227,12 +206,12 @@ const DayTimeline: React.FC<{
               <span className="absolute top-1/2 -translate-y-1/2 -left-0.5 h-4 w-1.5 rounded bg-surface ring-1 ring-line-strong shadow pointer-events-none"></span>
             </div>
             <div
-              className="absolute inset-y-0 right-0 w-2 cursor-ew-resize"
+              className={`absolute inset-y-0 right-0 w-2 ${lockedUris.has(s.uri) ? 'hidden' : 'cursor-ew-resize'}`}
               onPointerDown={(e) => {
                 e.stopPropagation();
                 if (e.cancelable) e.preventDefault();
                 const others = segments.filter(o => o.uri !== s.uri);
-                const rightLimit = Math.min(96, ...[96, ...others.filter(o => o.b >= s.b).map(o => o.b)]);
+                const rightLimit = Math.min(DAY_END_INDEX, ...others.filter(o => o.b >= s.b).map(o => o.b));
                 setDrag({ uri: s.uri, type: 'right', startIdx: s.b, endIdx: s.e, rightLimit });
               }}
               aria-label="Ende verschieben"
@@ -277,148 +256,110 @@ export const ZeitfensterTab: React.FC<ZeitfensterTabProps> = ({ menuItems }) => 
   }, [heizzeiten]);
 
   const allUris = useMemo(() => tagFenster.flatMap(d => d.windows.map(w => w.uri)), [tagFenster]);
-  const { values, fetchValues } = useEtaData();
+  const { values, loading, error, fetchValues } = useEtaData();
   const [saving, setSaving] = useState<Record<string, boolean>>({});
-  const [edited, setEdited] = useState<Record<string, { start: string; end: string }>>({});
+  const [edited, setEdited] = useState<Record<string, TimeWindowRange>>({});
   const [syncedWindows, setSyncedWindows] = useState<Record<string, boolean>>({});
+  const isSaving = Object.values(saving).some(Boolean);
 
+  const reload = useCallback(() => fetchValues(allUris, { chunkSize: 50, concurrency: 3 }), [allUris, fetchValues]);
   useEffect(() => {
-    if (allUris.length) fetchValues(allUris, { chunkSize: 50, concurrency: 3 });
-  }, [allUris, fetchValues]);
+    if (allUris.length) void reload();
+  }, [allUris.length, reload]);
 
-  const handleSave = useCallback(async (uri: string, current: ParsedXmlData | undefined, start: string, end: string) => {
-    setSaving(prev => ({ ...prev, [uri]: true }));
-    try {
-      const result = await commitTimeWindowEdits(
-        [{ uri, current, start, end }],
-        edit => saveZeitfenster(edit.uri, edit.current, edit.start, edit.end),
-        fetchValues,
-      );
-      if (result.failed.length) throw result.failed[0].error;
-      if (result.readbackFailed) throw new Error('Gespeichert, aber Nachlesen fehlgeschlagen');
-      setEdited(prev => removeConfirmedWindowEdits(prev, result.confirmed));
-      showToast('Zeitfenster gespeichert', 'success');
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : 'Speichern fehlgeschlagen', 'error');
-    } finally {
-      setSaving(prev => ({ ...prev, [uri]: false }));
+  const initialRanges = useMemo(() => {
+    const result: Record<string, TimeWindowRange | undefined> = {};
+    for (const uri of allUris) {
+      // The hook can retain cached values for failed reads and clears errors when retrying.
+      const range = !error[uri] && !loading[uri] && readTimeWindow(values[uri]);
+      if (range) result[uri] = range;
     }
-  }, [fetchValues, showToast]);
+    return result;
+  }, [allUris, error, loading, values]);
 
-  const handleTimeChange = useCallback((uri: string, field: 'start' | 'end', value: string) => {
-    const window = tagFenster.flatMap(d => d.windows).find(w => w.uri === uri);
-    if (!window) return;
-    
-    const zeitfensterNum = window.name.match(/(\d+)/)?.[1] ?? '1';
-    const isSynced = syncedWindows[uri] || false;
-    
-    if (isSynced) {
-      // Update all synced windows of the same Zeitfenster number
-      const relatedWindows = tagFenster.flatMap(d => d.windows).filter(w => {
-        const num = w.name.match(/(\d+)/)?.[1] ?? '1';
-        return num === zeitfensterNum && (syncedWindows[w.uri] || false);
-      });
-      
-      setEdited(prev => {
-        const newEdited = { ...prev };
-        relatedWindows.forEach(w => {
-          const data = values[w.uri];
-          const initial = parseRange(data?.strValue || data?.value);
-          const currentStart = prev[w.uri]?.start ?? initial.start;
-          const currentEnd = prev[w.uri]?.end ?? initial.end;
-          
-          newEdited[w.uri] = {
-            start: field === 'start' ? value : currentStart,
-            end: field === 'end' ? value : currentEnd
-          };
-        });
-        return newEdited;
-      });
-    } else {
-      // Update only this window
-      const data = values[uri];
-      const initial = parseRange(data?.strValue || data?.value);
-      setEdited(prev => ({
-        ...prev,
-        [uri]: {
-          start: field === 'start' ? value : (prev[uri]?.start ?? initial.start),
-          end: field === 'end' ? value : (prev[uri]?.end ?? initial.end)
-        }
-      }));
+  const ranges = useMemo(() => Object.fromEntries(Object.entries(initialRanges).map(([uri, initial]) => [
+    uri, edited[uri] ?? initial,
+  ])), [initialRanges, edited]);
+
+  const syncedGroups = useMemo(() => {
+    const groups: Record<string, string[]> = {};
+    for (const { windows } of tagFenster) {
+      for (const { name, uri } of windows) {
+        if (!syncedWindows[uri]) continue;
+        const num = name.match(/(\d+)/)?.[1] ?? '';
+        (groups[num] ??= []).push(uri);
+      }
     }
-  }, [tagFenster, syncedWindows, values]);
+    return groups;
+  }, [tagFenster, syncedWindows]);
 
-  const handleSaveAll = useCallback(async (zeitfensterNum: string) => {
-    // Find all synced windows of the same Zeitfenster number
-    const syncedRelatedWindows = tagFenster.flatMap(d => d.windows).filter(w => {
-      const num = w.name.match(/(\d+)/)?.[1] ?? '1';
-      return num === zeitfensterNum && (syncedWindows[w.uri] || false);
-    });
-    
-    const urisToSave = syncedRelatedWindows.map(w => w.uri).filter(uri => {
-      const data = values[uri];
-      const initial = parseRange(data?.strValue || data?.value);
-      const currentStart = edited[uri]?.start ?? initial.start;
-      const currentEnd = edited[uri]?.end ?? initial.end;
-      return currentStart !== initial.start || currentEnd !== initial.end;
-    });
-    
-    if (urisToSave.length === 0) return;
-    
-    setSaving(prev => {
-      const newState = { ...prev };
-      urisToSave.forEach(uri => { newState[uri] = true; });
-      return newState;
-    });
+  const lockedUris = useMemo(() => new Set(
+    Object.values(syncedGroups).filter(group => group.some(uri => !initialRanges[uri])).flat(),
+  ), [syncedGroups, initialRanges]);
 
+  const dirtyEdits = useMemo(() => {
+    const result: Record<string, TimeWindowEdit | undefined> = {};
+    for (const uri of allUris) {
+      const initial = initialRanges[uri];
+      const range = ranges[uri];
+      if (initial && range && (range.start !== initial.start || range.end !== initial.end)) {
+        result[uri] = { uri, current: values[uri], ...range };
+      }
+    }
+    return result;
+  }, [allUris, initialRanges, ranges, values]);
+
+  const saveEdits = useCallback(async (edits: TimeWindowEdit[], groupNumber?: string) => {
+    if (!edits.length) return;
+    // Validate the entire group before any ETA write. Transport errors are still handled per window.
+    for (const edit of edits) {
+      const validation = validateTimeWindow(edit);
+      if (!validation.valid) {
+        showToast(validation.error, 'error');
+        return;
+      }
+    }
+    const savingState = (busy: boolean) => Object.fromEntries(edits.map(({ uri }) => [uri, busy]));
+    setSaving(prev => ({ ...prev, ...savingState(true) }));
     try {
-      const editsToSave = urisToSave.map((uri) => {
-        const data = values[uri];
-        const initial = parseRange(data?.strValue || data?.value);
-        const start = edited[uri]?.start ?? initial.start;
-        const end = edited[uri]?.end ?? initial.end;
-        return { uri, current: data, start, end };
-      });
-      const result = await commitTimeWindowEdits(
-        editsToSave,
-        edit => saveZeitfenster(edit.uri, edit.current, edit.start, edit.end),
-        fetchValues,
-      );
+      const result = await commitTimeWindowEdits(edits, saveZeitfenster, fetchValues);
       setEdited(prev => removeConfirmedWindowEdits(prev, result.confirmed));
       if (result.failed.length || result.readbackFailed) {
+        if (!groupNumber) {
+          if (result.failed.length) throw result.failed[0].error;
+          throw new Error('Gespeichert, aber Nachlesen fehlgeschlagen');
+        }
         const message = result.readbackFailed
           ? 'Nachlesen fehlgeschlagen; Eingaben bleiben erhalten'
           : `${result.failed.length} fehlgeschlagen`;
-        showToast(`${result.savedCount}/${editsToSave.length} gespeichert; ${message}`, 'error');
+        showToast(`${result.savedCount}/${edits.length} gespeichert; ${message}`, 'error');
       } else {
-        showToast(`Zeitfenster ${zeitfensterNum} für ${result.savedCount} Tage gespeichert`, 'success');
+        showToast(groupNumber
+          ? `Zeitfenster ${groupNumber} für ${result.savedCount} Tage gespeichert`
+          : 'Zeitfenster gespeichert', 'success');
       }
     } catch (e) {
       showToast(e instanceof Error ? e.message : 'Speichern fehlgeschlagen', 'error');
     } finally {
-      setSaving(prev => {
-        const newState = { ...prev };
-        urisToSave.forEach(uri => { newState[uri] = false; });
-        return newState;
-      });
+      setSaving(prev => ({ ...prev, ...savingState(false) }));
     }
-  }, [tagFenster, syncedWindows, values, edited, fetchValues, showToast]);
+  }, [fetchValues, showToast]);
+
+  const handleTimeChange = useCallback((uri: string, patch: Partial<TimeWindowRange>) => {
+    if (!initialRanges[uri]) return;
+    const group = Object.values(syncedGroups).find(uris => uris.includes(uri));
+    setEdited(prev => applyTimeWindowPatch(prev, initialRanges, group ?? [uri], patch));
+  }, [initialRanges, syncedGroups]);
 
   const handleTimelineChange = useCallback((uri: string, start: string, end: string) => {
-    // Use handleTimeChange to ensure sync functionality works
-    const currentData = values[uri];
-    const currentInitial = parseRange(currentData?.strValue || currentData?.value);
-    const currentStart = edited[uri]?.start ?? currentInitial.start;
-    const currentEnd = edited[uri]?.end ?? currentInitial.end;
-    
-    // Determine which field changed and call handleTimeChange accordingly
-    if (start !== currentStart) {
-      handleTimeChange(uri, 'start', start);
-    }
-    if (end !== currentEnd) {
-      handleTimeChange(uri, 'end', end);
-    }
-  }, [values, edited, handleTimeChange]);
+    const range = ranges[uri];
+    if (!range) return;
+    const patch: Partial<TimeWindowRange> = {};
+    // A one-sided resize only updates that endpoint on synced days.
+    if (start !== range.start) patch.start = start;
+    if (end !== range.end) patch.end = end;
+    if (Object.keys(patch).length) handleTimeChange(uri, patch);
+  }, [ranges, handleTimeChange]);
 
   if (!heizzeiten) {
     return (
@@ -431,83 +372,80 @@ export const ZeitfensterTab: React.FC<ZeitfensterTabProps> = ({ menuItems }) => 
 
   return (
     <div className="card">
-      <SectionHeader title="Heiz-Zeitfenster" />
-      <div className="space-y-4">
+      <SectionHeader title="Heiz-Zeitfenster" action={allUris.some(uri => !initialRanges[uri] && !loading[uri]) && (
+        <button className="btn btn--ghost" disabled={isSaving || Object.values(loading).some(Boolean)} onClick={() => void reload()}>
+          Neu laden
+        </button>
+      )} />
+      <div className="schedule__days">
         {tagFenster.map(({ day, windows }) => (
           <div key={day} className="border rounded-md">
             <div className="px-3 py-2 bg-raised-2 text-sm font-medium text-muted">{day}</div>
             <div className="px-3 py-3">
               <DayTimeline
                 windows={windows}
-                values={values}
-                edited={edited}
+                ranges={ranges}
+                lockedUris={lockedUris}
                 onChange={handleTimelineChange}
               />
             </div>
             <div className="divide-y">
               {windows.map(w => {
                 const uri = w.uri;
-                const data = values[uri];
-                const initial = parseRange(data?.strValue || data?.value);
-                const remountKey = `${uri}:${data?.strValue || data?.value || ''}`;
                 const num = w.name.match(/(\d+)/)?.[1] ?? '';
-                const currentStart = edited[uri]?.start ?? initial.start;
-                const currentEnd = edited[uri]?.end ?? initial.end;
-                const isDirty = currentStart !== initial.start || currentEnd !== initial.end;
-                const isSynced = syncedWindows[uri] || false;
-                const crossesMidnight = timeToIndex(currentEnd) < timeToIndex(currentStart);
-                
-                // Check if any synced related window has changes
-                const hasSyncedRelatedChanges = isSynced && tagFenster.some(({ windows: dayWindows }) => 
-                  dayWindows.some(relatedW => {
-                    const relatedNum = relatedW.name.match(/(\d+)/)?.[1] ?? '';
-                    if (relatedNum !== num || !(syncedWindows[relatedW.uri] || false)) return false;
-                    const relatedData = values[relatedW.uri];
-                    const relatedInitial = parseRange(relatedData?.strValue || relatedData?.value);
-                    const relatedCurrentStart = edited[relatedW.uri]?.start ?? relatedInitial.start;
-                    const relatedCurrentEnd = edited[relatedW.uri]?.end ?? relatedInitial.end;
-                    return relatedCurrentStart !== relatedInitial.start || relatedCurrentEnd !== relatedInitial.end;
-                  })
+                const range = ranges[uri];
+                const badge = <span className="inline-flex shrink-0 items-center justify-center w-8 h-8 sm:w-7 sm:h-7 rounded-full bg-primary accent-ink text-base sm:text-sm font-semibold">{num}</span>;
+                if (!range) return (
+                  <div key={uri} className="px-3 py-3 flex items-center gap-3">
+                    {badge}
+                    <span className="text-sm text-muted">{loading[uri] ? 'Zeitfenster wird geladen…' : 'Zeitfenster nicht verfügbar'}</span>
+                  </div>
                 );
-                
-                // Count how many windows of this type are synced
-                const syncedCount = tagFenster.flatMap(d => d.windows).filter(w => {
-                  const relatedNum = w.name.match(/(\d+)/)?.[1] ?? '';
-                  return relatedNum === num && (syncedWindows[w.uri] || false);
-                }).length;
+                const validation = validateTimeWindow(range);
+                const edit = dirtyEdits[uri];
+                const isSynced = !!syncedWindows[uri];
+                const group = isSynced ? syncedGroups[num] ?? [] : [];
+                const groupEdits = group.flatMap(target => dirtyEdits[target] ?? []);
+                const showGroupSave = group.length > 1 && groupEdits.length > 0;
+                const groupUnavailable = lockedUris.has(uri);
+                const groupInvalid = showGroupSave && groupEdits.some(edit => !validateTimeWindow(edit).valid);
 
                 return (
                   <div key={uri} className="px-3 py-3 flex flex-col gap-3">
                     <div className="flex items-center gap-3">
-                      <span className="inline-flex items-center justify-center w-8 h-8 sm:w-7 sm:h-7 rounded-full bg-primary accent-ink text-base sm:text-sm font-semibold">{num}</span>
-                      <div className="flex items-center gap-2 flex-1">
+                      {badge}
+                      <div className="flex min-w-0 items-center gap-2 flex-1">
                         <input
-                          type="time"
-                          step={900}
-                          value={currentStart}
-                          onChange={(e) => handleTimeChange(uri, 'start', e.target.value)}
-                          className="input min-h-[44px] text-base sm:text-sm flex-1 sm:w-28"
+                          type="text"
+                          aria-label="Beginn (HH:MM)"
+                          aria-invalid={!!edit && !validation.valid}
+                          placeholder="HH:MM"
+                          value={range.start}
+                          disabled={groupUnavailable}
+                          onChange={(e) => handleTimeChange(uri, { start: e.target.value })}
+                          className="input min-w-0 min-h-[44px] text-base sm:text-sm flex-1 sm:w-28"
                         />
                         <span className="text-muted">-</span>
                         <input
-                          type="time"
-                          step={900}
-                          value={currentEnd}
-                          onChange={(e) => handleTimeChange(uri, 'end', e.target.value)}
-                          className="input min-h-[44px] text-base sm:text-sm flex-1 sm:w-28"
+                          type="text"
+                          aria-label="Ende (HH:MM, auch 24:00)"
+                          aria-invalid={!!edit && !validation.valid}
+                          placeholder="HH:MM"
+                          value={range.end}
+                          disabled={groupUnavailable}
+                          onChange={(e) => handleTimeChange(uri, { end: e.target.value })}
+                          className="input min-w-0 min-h-[44px] text-base sm:text-sm flex-1 sm:w-28"
                         />
                       </div>
                     </div>
-                    {crossesMidnight && (
-                      <span className="text-xs text-muted">
-                        Über Mitternacht: Bitte direkt an der ETA bearbeiten; der Zeitbalken unterstützt nur Zeitfenster innerhalb eines Tages.
-                      </span>
-                    )}
-                    <div className="flex items-center justify-between gap-3" key={remountKey}>
+                    {!validation.valid && <span className="text-xs text-muted" role="status">{validation.error}</span>}
+                    {validation.valid && validation.end === 0 && <span className="text-xs text-muted">Inaktiv</span>}
+                    {groupUnavailable && !isSaving && <span className="text-xs text-muted">Ein Sync-Partner ist nicht verfügbar. Bitte neu laden oder Sync hier ausschalten.</span>}
+                    <div className="flex items-center justify-between gap-3">
                       <label className="flex items-center gap-1 cursor-pointer whitespace-nowrap min-h-[44px]">
                         <input
                           type="checkbox"
-                          checked={isSynced || false}
+                          checked={isSynced}
                           onChange={(e) => {
                             setSyncedWindows(prev => ({
                               ...prev,
@@ -519,13 +457,13 @@ export const ZeitfensterTab: React.FC<ZeitfensterTabProps> = ({ menuItems }) => 
                         <span className="text-xs text-muted">Sync</span>
                       </label>
                       <div className="flex items-center gap-2">
-                        {isSynced && hasSyncedRelatedChanges && syncedCount > 1 ? (
+                        {showGroupSave ? (
                           <button
                             className={`btn btn--success min-w-[44px] min-h-[44px] disabled:opacity-50`}
                             aria-label="Alle speichern"
-                            title={`${syncedCount} synchronisierte Zeitfenster speichern`}
-                            disabled={!!Object.keys(saving).some(k => saving[k])}
-                            onClick={() => handleSaveAll(num)}
+                            title={groupInvalid ? 'Bitte alle geänderten Zeitfenster der Gruppe prüfen' : `${group.length} synchronisierte Zeitfenster speichern`}
+                            disabled={isSaving || groupInvalid || groupUnavailable}
+                            onClick={() => void saveEdits(groupEdits, num)}
                           >
                             ✓✓
                           </button>
@@ -534,12 +472,8 @@ export const ZeitfensterTab: React.FC<ZeitfensterTabProps> = ({ menuItems }) => 
                             className={`btn btn--primary min-w-[44px] min-h-[44px] disabled:opacity-50`}
                             aria-label="Speichern"
                             title="Speichern"
-                            disabled={!isDirty || !!saving[uri]}
-                            onClick={async () => {
-                              const start = currentStart;
-                              const end = currentEnd;
-                              await handleSave(uri, data, start, end);
-                            }}
+                            disabled={!edit || !validation.valid || isSaving}
+                            onClick={() => { if (edit) void saveEdits([edit]); }}
                           >
                             ✓
                           </button>

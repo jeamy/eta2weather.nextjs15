@@ -1,11 +1,32 @@
-import { ParsedXmlData } from '@/reader/functions/types-constants/EtaConstants';
+import type { ParsedXmlData } from '@/reader/functions/types-constants/EtaConstants';
+import { parseTimeWindow } from '@/utils/etaUtils';
+import type { TimeWindowRange } from './zeitfensterValidation';
 
-export type TimeWindowEdit = {
+export type TimeWindowEdit = TimeWindowRange & {
   uri: string;
   current?: ParsedXmlData;
-  start: string;
-  end: string;
 };
+
+export function readTimeWindow(data?: ParsedXmlData): TimeWindowRange | null {
+  // Read/display overnight values too; the editor only supports same-day writes.
+  const parsed = parseTimeWindow((data?.strValue || data?.value || '').trim());
+  return parsed && { start: parsed.start.padStart(5, '0'), end: parsed.end.padStart(5, '0') };
+}
+
+export function applyTimeWindowPatch(
+  edits: Record<string, TimeWindowRange>,
+  initialRanges: Record<string, TimeWindowRange | undefined>,
+  uris: string[],
+  patch: Partial<TimeWindowRange>,
+) {
+  const next = { ...edits };
+  for (const uri of uris) {
+    const initial = initialRanges[uri];
+    if (!initial) return edits; // Do not partially apply a synced change to a group with missing data.
+    next[uri] = { ...(edits[uri] ?? initial), ...patch };
+  }
+  return next;
+}
 
 export async function commitTimeWindowEdits(
   edits: TimeWindowEdit[],

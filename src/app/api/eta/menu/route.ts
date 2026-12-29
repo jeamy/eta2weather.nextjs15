@@ -1,11 +1,11 @@
 import { NextResponse } from 'next/server';
 import { EtaApi } from '@/reader/functions/EtaApi';
 import { getConfig } from '@/utils/cache';
-import { parseEtaMenuXml } from '@/reader/functions/etaMenuParser';
+import { parseUsableEtaMenu } from '@/reader/functions/etaMenuParser';
 
 const MENU_CACHE_TTL_MS = 60 * 60 * 1000;
-let menuCache: { server: string; timestamp: number; data: ReturnType<typeof parseEtaMenuXml> } | null = null;
-let menuRequest: { server: string; promise: Promise<ReturnType<typeof parseEtaMenuXml>> } | null = null;
+let menuCache: { server: string; timestamp: number; data: ReturnType<typeof parseUsableEtaMenu>['nodes'] } | null = null;
+let menuRequest: { server: string; promise: Promise<ReturnType<typeof parseUsableEtaMenu>['nodes']> } | null = null;
 
 async function getMenu(server: string) {
     if (menuCache && menuCache.server === server && Date.now() - menuCache.timestamp < MENU_CACHE_TTL_MS) {
@@ -22,7 +22,7 @@ async function getMenu(server: string) {
             if (menuResponse.error || !menuResponse.result?.trim()) {
                 throw new Error(menuResponse.error || 'No menu data received');
             }
-            const data = parseEtaMenuXml(menuResponse.result.trim());
+            const { nodes: data } = parseUsableEtaMenu(menuResponse.result);
             menuCache = { server, timestamp: Date.now(), data };
             return data;
         } finally {

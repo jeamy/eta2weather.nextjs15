@@ -1,13 +1,11 @@
 import { NextResponse } from 'next/server';
 import { BackgroundService, getServerStore } from '@/lib/backgroundService';
-import { WifiAf83Api } from '@/reader/functions/WifiAf83Api';
+import { fetchRealtimeWifi } from '@/reader/functions/WifiAf83Api';
 import { getConfig, getWifiAf83Data } from '@/utils/cache';
 import { parseNum } from '@/utils/numberParser';
 import { getFreshWifiMeasurementTime, getMaxFreshDataAge } from '@/lib/controlFreshness';
 
 export async function GET(request: Request) {
-  let wifiApi: WifiAf83Api | null = null;
-
   try {
     // Get data from store first
     const store = getServerStore();
@@ -24,10 +22,8 @@ export async function GET(request: Request) {
     }
 
     // If no data in store, fetch it directly
-    const api = new WifiAf83Api();
-    wifiApi = api;
     let fallback = false;
-    const allData = await getWifiAf83Data((s) => api.getAllRealtime(s), request.signal, {
+    const allData = await getWifiAf83Data(fetchRealtimeWifi, request.signal, {
       onFallback: () => { fallback = true; },
     });
 
@@ -47,12 +43,10 @@ export async function GET(request: Request) {
       stale: fallback || fresh === null,
     });
   } catch (error) {
-    console.error('Error in fetchAllWifiAf83Data:', error);
+    if (!request.signal.aborted) console.error('Error in fetchAllWifiAf83Data:', error);
     return NextResponse.json(
       { success: false, error: 'Failed to fetch all weather data' },
       { status: 500 }
     );
-  } finally {
-    wifiApi?.dispose();
   }
 }

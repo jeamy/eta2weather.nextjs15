@@ -1,6 +1,7 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { LoadingState } from './interface';
-import { EtaData } from '@/reader/functions/types-constants/EtaConstants';
+import { ETA_MODE_BUTTONS, EtaData } from '@/reader/functions/types-constants/EtaConstants';
+import { applyModeButtonValue, ConfirmedHeatingMode } from '@/lib/etaModeState';
 import { updateLoadingState } from './loadingStateUtils';
 
 export type EtaState = {
@@ -28,6 +29,19 @@ const etaSlice = createSlice({
       state.data = action.payload;
       updateLoadingState(state, false);
     },
+    storeConfirmedHeatingMode: (state, action: PayloadAction<ConfirmedHeatingMode>) => {
+      const { targetButton, buttonIds } = action.payload;
+      const data = { ...state.data };
+      for (const button of ETA_MODE_BUTTONS) {
+        const uri = buttonIds[button];
+        const entry = data[uri];
+        if (entry?.short === button) {
+          data[uri] = applyModeButtonValue(entry, button === targetButton);
+        }
+      }
+      state.data = data;
+      updateLoadingState(state, false);
+    },
     storeError: (state, action: PayloadAction<string>) => {
       updateLoadingState(state, false, action.payload);
     },
@@ -43,5 +57,5 @@ const etaSlice = createSlice({
   },
 });
 
-export const { storeData, storeError, setIsLoading, setStale, setControlDataReady } = etaSlice.actions;
+export const { storeData, storeConfirmedHeatingMode, storeError, setIsLoading, setStale, setControlDataReady } = etaSlice.actions;
 export default etaSlice.reducer;

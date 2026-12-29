@@ -5,30 +5,39 @@ import { API } from '@/constants/apiPaths';
 import { MenuNode } from '@/types/menu';
 
 const EtaMenuContext = createContext<MenuNode[] | null>(null);
+const MENU_RETRY_MS = 30_000;
 
 export const EtaDataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [menuItems, setMenuItems] = useState<MenuNode[]>([]);
 
     useEffect(() => {
         const controller = new AbortController();
+        let retry: ReturnType<typeof setTimeout> | undefined;
+        let loggedFailure = false;
         const loadMenu = async () => {
             try {
                 const response = await fetch(API.ETA_MENU, { signal: controller.signal });
                 if (!response.ok) throw new Error(`ETA menu request failed: ${response.status}`);
                 const result = await response.json();
-                if (!result.success || !Array.isArray(result.data)) {
+                if (!result.success || !Array.isArray(result.data) || !result.data.length) {
                     throw new Error(result.error || 'Invalid ETA menu response');
                 }
-                setMenuItems(result.data);
+                if (!controller.signal.aborted) setMenuItems(result.data);
             } catch (error) {
-                if ((error as Error).name !== 'AbortError') {
-                    console.error('Error loading ETA menu:', error);
+                if (controller.signal.aborted) return;
+                if (!loggedFailure) {
+                    console.warn('ETA menu unavailable; will retry:', error);
+                    loggedFailure = true;
                 }
+                retry = setTimeout(() => { void loadMenu(); }, MENU_RETRY_MS);
             }
         };
 
         void loadMenu();
-        return () => controller.abort();
+        return () => {
+            controller.abort();
+            clearTimeout(retry);
+        };
     }, []);
 
     const value = useMemo(() => menuItems, [menuItems]);

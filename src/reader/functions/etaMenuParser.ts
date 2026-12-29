@@ -1,5 +1,7 @@
 import { DOMParser } from '@xmldom/xmldom';
 import { MenuNode } from '@/types/menu';
+import { normalizeEtaVariableId } from '@/utils/etaIdentifiers';
+import { getAllUris } from '@/utils/etaUtils';
 
 function isElement(node: any): boolean {
   return node?.nodeType === 1;
@@ -41,4 +43,12 @@ export function parseEtaMenuXml(xmlString: string): MenuNode[] {
     .filter(isElement)
     .map(toMenuNode)
     .filter((node): node is MenuNode => node !== null);
+}
+
+// A category-only tree is not a usable menu for the poller or the UI cache.
+export function parseUsableEtaMenu(xml: string): { nodes: MenuNode[]; uris: string[] } {
+  const nodes = parseEtaMenuXml(xml);
+  const uris = getAllUris(nodes).filter(uri => normalizeEtaVariableId(uri) !== null);
+  if (!uris.length) throw new Error('ETA menu has no readable variable URIs');
+  return { nodes, uris };
 }

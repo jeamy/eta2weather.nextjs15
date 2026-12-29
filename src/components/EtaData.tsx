@@ -12,6 +12,7 @@ import { EtaConstants } from '@/reader/functions/types-constants/Names2IDconstan
 import { API } from '@/constants/apiPaths';
 import { useToast } from '@/components/ToastProvider';
 import { getEtaModeState } from '@/lib/etaModeState';
+import { updateHeatingMode } from '@/utils/heatingModeClient';
 import { getManualOverrideDuration } from '@/lib/controlLogic';
 import HeatingCircuitDialog from '@/components/HeatingCircuitDialog';
 import EtaControlStatus from '@/components/EtaControlStatus';
@@ -29,17 +30,7 @@ const ETA_DISPLAY_ORDER: Partial<Record<EtaConstants, number>> = {
 };
 
 const ETA_DISPLAY_SHORTS = new Set<string>(Object.keys(ETA_DISPLAY_ORDER));
-const ETA_BUTTON_OPTIONS = [
-  { key: EtaButtons.HT, label: ETA_MODE_LABELS[EtaButtons.HT], longLabel: 'Heizen Taste' },
-  { key: EtaButtons.KT, label: ETA_MODE_LABELS[EtaButtons.KT], longLabel: 'Kommen Taste' },
-  { key: EtaButtons.AA, label: ETA_MODE_LABELS[EtaButtons.AA], longLabel: 'Autotaste' },
-  { key: EtaButtons.GT, label: ETA_MODE_LABELS[EtaButtons.GT], longLabel: 'Gehen Taste' },
-  { key: EtaButtons.DT, label: ETA_MODE_LABELS[EtaButtons.DT], longLabel: 'Absenken Taste' },
-] as const;
-const ETA_BUTTON_KEYS = ETA_BUTTON_OPTIONS.map(option => option.key);
-const ETA_BUTTON_LABELS = Object.fromEntries(
-  ETA_BUTTON_OPTIONS.map(option => [option.key, option.longLabel])
-) as Record<EtaModeButton, string>;
+const ETA_BUTTON_KEYS = [EtaButtons.HT, EtaButtons.KT, EtaButtons.AA, EtaButtons.GT, EtaButtons.DT] as const;
 
 interface DisplayEtaValue {
   short: string;
@@ -169,39 +160,7 @@ const EtaData: React.FC = () => {
         throw new Error(`Button ID not found for ${activeButton}`);
       }
 
-      const response = await fetch(API.ETA_HEATING_MODE, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          targetButton: activeButton,
-          isManual
-        })
-      });
-
-      if (!response.ok) {
-        let errorMessage = response.statusText;
-        try {
-          const errorData = await response.json();
-          if (errorData.error) errorMessage = errorData.error;
-        } catch { /* ignore */ }
-        throw new Error(`Failed to update heating mode ${activeButton}: ${errorMessage}`);
-      }
-
-      const nextEtaData = { ...etaState.data };
-      for (const [button, uri] of Object.entries(buttonIds)) {
-        if (!isHeatingKey(button) || !nextEtaData[uri]) {
-          continue;
-        }
-        const isActive = button === activeButton;
-        nextEtaData[uri] = {
-          ...nextEtaData[uri],
-          value: isActive ? EtaPos.EIN : EtaPos.AUS,
-          strValue: isActive ? EtaText.EIN : EtaText.AUS,
-        };
-      }
-      dispatch(storeEtaData(nextEtaData));
+      await updateHeatingMode(dispatch, activeButton, isManual);
 
       // Data will be refreshed automatically by BackgroundSync
     } catch (error) {
@@ -353,7 +312,7 @@ const EtaData: React.FC = () => {
       {overrideActive && (
         <div className="alert alert--warning mb-3 flex items-center justify-between">
           <span>
-            Manual override aktiv – Restzeit {(() => {
+            Manuelle Steuerung aktiv – Restzeit {(() => {
               const total = Math.max(0, overrideRemainingMs);
               const mm = Math.floor(total / 60000);
               const ss = Math.floor((total % 60000) / 1000).toString().padStart(2, '0');
@@ -373,6 +332,34 @@ const EtaData: React.FC = () => {
 
       {(etaState.data && Object.keys(etaState.data).length > 0) || displayData ? (
         <div className="space-y-3 text-sm sm:text-base">
+          <details className="etaModePanel" open>
+            <summary className="etaModePanel__summary">
+              <strong>ETA-Heizmodus</strong>
+              <span>
+                {activeKey ? `${ETA_MODE_LABELS[activeKey]} aktiv` : 'Modus unbekannt'}
+                <i className="etaModePanel__chev" aria-hidden="true">⌄</i>
+              </span>
+            </summary>
+            <div className="etaModeGrid" role="group" aria-label="ETA-Heizmodus" aria-busy={isUpdating}>
+              {ETA_BUTTON_KEYS.map(key => {
+                const isActive = activeKey === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`etaModeItem ${isActive ? 'etaModeItem--active' : ''}`}
+                    aria-pressed={isActive}
+                    disabled={isUpdating}
+                    onClick={() => {
+                      if (!isUpdating && isHeatingKey(key)) handleButtonClick(key);
+                    }}
+                  >
+                    {isActive && <span aria-hidden="true">✓ </span>}{ETA_MODE_LABELS[key]}
+                  </button>
+                );
+              })}
+            </div>
+          </details>
           <div className="grid grid-cols-1 gap-2">
             {Object.entries(etaState.data || {})
               .filter(([_, value]) => {
@@ -450,46 +437,6 @@ const EtaData: React.FC = () => {
                 <p>Daten werden aktualisiert…</p>
               </div>
             )}
-            <details className="etaModePanel" open>
-              <summary className="etaModePanel__summary" aria-label="ETA-Heizmodus ein-/ausblenden">
-                <strong>ETA-Heizmodus</strong>
-                <span>
-                  {activeKey
-                    ? `${ETA_BUTTON_OPTIONS.find(o => o.key === activeKey)?.label ?? activeKey} aktiv`
-                    : 'exklusive Auswahl'}
-                  <i className="etaModePanel__chev" aria-hidden="true">⌄</i>
-                </span>
-              </summary>
-            <div className="etaModeGrid" role="radiogroup" aria-label="ETA-Heizmodus">
-            {ETA_BUTTON_KEYS.map(key => {
-              const value = displayData[key] || { short: key, long: '', strValue: '', unit: '' };
-              const isActive = activeKey === key;
-              return (
-                <div key={key} className={`etaModeItem ${isActive ? 'etaModeItem--active' : ''}`}>
-                      <span className="etaModeItem__label">
-                        {ETA_BUTTON_LABELS[key] || value.long}:
-                      </span>
-                      <button
-                        onClick={() => {
-                          if (!isUpdating && isHeatingKey(key)) {
-                            handleButtonClick(key);
-                          }
-                        }}
-                        disabled={isUpdating}
-                        className={`switch ${isUpdating ? 'opacity-50 cursor-not-allowed' : ''}`}
-                        role="radio"
-                        aria-checked={isActive}
-                        aria-busy={isUpdating}
-                        title={`Toggle ${value.long}`}
-                      >
-                        <span className="sr-only">Toggle {value.long}</span>
-                        <span className="switch__thumb" />
-                      </button>
-                </div>
-              );
-            })}
-            </div>
-            </details>
           </div>
         </div>
       ) : (

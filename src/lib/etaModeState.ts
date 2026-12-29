@@ -4,7 +4,22 @@ import {
   EtaData,
   EtaModeButton,
   EtaPos,
+  EtaText,
+  ParsedXmlData,
 } from '@/reader/functions/types-constants/EtaConstants';
+
+export type ConfirmedHeatingMode = {
+  targetButton: EtaModeButton;
+  buttonIds: Record<EtaModeButton, string>;
+};
+
+export function applyModeButtonValue(entry: ParsedXmlData, active: boolean): ParsedXmlData {
+  return {
+    ...entry,
+    value: active ? EtaPos.EIN : EtaPos.AUS,
+    strValue: active ? EtaText.EIN : EtaText.AUS,
+  };
+}
 
 export interface EtaModeState {
   activeButton: EtaModeButton | null;

@@ -703,10 +703,11 @@ SQLite history is retained indefinitely by default. Set `DB_RETENTION_DAYS` to a
   {
     "id": string,     // Parameter ID
     "value": string,  // New value
-    "begin"?: string, // Optional start time (default: "0")
-    "end"?: string    // Optional end time (default: "0")
+    "begin"?: string | number, // Start as a quarter-hour index (default: 0)
+    "end"?: string | number    // End as a quarter-hour index (default: 0)
   }
   ```
+  For time-window writes, use integer indices `0–96` (`0` = `00:00`, `96` = `24:00`), with the end strictly after the start. `0/0` is used for an inactive window or a scalar write without offsets. Existing overnight windows can be read but must be edited directly on the ETA controller.
 - `POST /api/eta/heating-mode`: Switches the active heating mode button
   ```typescript
   // Request body

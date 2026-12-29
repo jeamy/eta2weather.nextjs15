@@ -3,11 +3,6 @@ import EcoCon from "../../../eco";
 const DEBUG = process.env.NODE_ENV === 'development';
 const DEFAULT_TIMEOUT_MS = 8000;
 
-type ApiResponse<T = any> = {
-  data: T | null;
-  error: string | null;
-};
-
 export class WifiAf83Api {
   private readonly ecoCon: EcoCon;
   private readonly baseUrl: string;
@@ -41,123 +36,59 @@ export class WifiAf83Api {
   }
 
   /**
-   * Fetch with timeout and abort signal support
-   */
-  private async fetchWithTimeout(
-    url: string,
-    timeoutMs: number = DEFAULT_TIMEOUT_MS,
-    externalSignal?: AbortSignal
-  ): Promise<Response> {
-    if (this.isDisposed) {
-      throw new Error('WifiAf83Api instance has been disposed');
-    }
-
-    const controller = new AbortController();
-    this.abortControllers.add(controller);
-
-    // Setup timeout
-    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-    // Link external signal
-    const onAbort = () => controller.abort();
-    if (externalSignal) {
-      externalSignal.addEventListener('abort', onAbort, { once: true });
-    }
-
-    try {
-      const response = await fetch(url, { signal: controller.signal });
-      return response;
-    } finally {
-      clearTimeout(timeoutId);
-      if (externalSignal) {
-        externalSignal.removeEventListener('abort', onAbort);
-      }
-      this.abortControllers.delete(controller);
-    }
-  }
-
-  /**
-   * Parse JSON response with error handling
-   */
-  private parseJsonResponse<T = any>(text: string, url: string): T {
-    if (!text || text.trim() === '') {
-      throw new Error('Empty response from WiFi API');
-    }
-
-    try {
-      return JSON.parse(text);
-    } catch (parseError) {
-      if (DEBUG) {
-        console.error('[WifiAf83Api] JSON parse error. Response text:', text.substring(0, 200));
-      }
-      throw new Error(`Invalid JSON response from ${url}: ${parseError}`);
-    }
-  }
-
-  /**
-   * Generic fetch method to reduce code duplication
-   */
-  private async fetchData<T = any>(
-    params: URLSearchParams,
-    signal?: AbortSignal,
-    timeoutMs: number = DEFAULT_TIMEOUT_MS
-  ): Promise<ApiResponse<T>> {
-    const url = `${this.baseUrl}?${params}`;
-
-    try {
-      const response = await this.fetchWithTimeout(url, timeoutMs, signal);
-
-      if (!response.ok) {
-        return {
-          data: null,
-          error: `HTTP error! Status: ${response.status}`
-        };
-      }
-
-      const text = await response.text();
-      const data = this.parseJsonResponse<T>(text, url);
-
-      if (DEBUG) {
-        console.log('[WifiAf83Api] Fetched data successfully');
-      }
-
-      return { data, error: null };
-
-    } catch (error) {
-      // Check if it was an abort
-      if (error instanceof Error && error.name === 'AbortError') {
-        return {
-          data: null,
-          error: 'Request aborted'
-        };
-      }
-
-      // Log error in debug mode
-      if (DEBUG) {
-        console.error('[WifiAf83Api] Error fetching data:', error);
-      }
-
-      return {
-        data: null,
-        error: error instanceof Error ? error.message : 'Unknown error'
-      };
-    }
-  }
-
-  /**
-   * Get all realtime data
+   * Keep the timeout and abort link active until the response body is consumed.
    */
   public async getAllRealtime(
     signal?: AbortSignal,
     timeoutMs: number = DEFAULT_TIMEOUT_MS
   ): Promise<any> {
-    const result = await this.fetchData(this.all, signal, timeoutMs);
-
-    if (result.error) {
-      throw new Error(result.error);
+    if (this.isDisposed) {
+      throw new Error('WifiAf83Api instance has been disposed');
+    }
+    if (signal?.aborted) {
+      throw new Error('WiFi API request aborted');
     }
 
-    return result.data;
+    const controller = new AbortController();
+    this.abortControllers.add(controller);
+    let timedOut = false;
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    const onAbort = () => controller.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    try {
+      let response: Response;
+      let text: string | undefined;
+      try {
+        response = await fetch(`${this.baseUrl}?${this.all}`, { signal: controller.signal });
+        if (response.ok) text = await response.text();
+      } catch {
+        // Never propagate fetch/body errors: they can include the credential-bearing URL.
+        if (timedOut) throw new Error('WiFi API request timed out');
+        if (controller.signal.aborted) throw new Error('WiFi API request aborted');
+        throw new Error('WiFi API request failed');
+      }
+
+      if (!response.ok) {
+        controller.abort(); // Do not leave an unread error body running.
+        throw new Error(`WiFi API HTTP error (status ${response.status})`);
+      }
+      if (!text?.trim()) throw new Error('Empty response from WiFi API');
+
+      try {
+        return JSON.parse(text);
+      } catch {
+        // A parser error can quote the original response, so omit it as well.
+        throw new Error('Invalid JSON response from WiFi API');
+      }
+    } finally {
+      clearTimeout(timeoutId);
+      signal?.removeEventListener('abort', onAbort);
+      this.abortControllers.delete(controller);
+    }
   }
 
   /**
@@ -199,5 +130,15 @@ export class WifiAf83Api {
    */
   public get pendingRequests(): number {
     return this.abortControllers.size;
+  }
+}
+
+// The reader belongs to the shared refresh, not its first HTTP caller.
+export async function fetchRealtimeWifi() {
+  const api = new WifiAf83Api();
+  try {
+    return await api.getAllRealtime();
+  } finally {
+    api.dispose();
   }
 }

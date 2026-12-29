@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { EtaApi } from '@/reader/functions/EtaApi';
-import { ETA_MODE_BUTTONS, EtaButtons, EtaData, EtaModeButton, EtaPos, EtaText } from '@/reader/functions/types-constants/EtaConstants';
+import { ETA_MODE_BUTTONS, EtaButtons, EtaData, EtaModeButton } from '@/reader/functions/types-constants/EtaConstants';
 import { getConfig, getNames2Id } from '@/utils/cache';
 import { setHeatingMode } from '@/lib/heatingMode';
 import { requireWriteAccess } from '@/utils/apiAuth';
 import { BackgroundService, getServerStore } from '@/lib/backgroundService';
-import { storeData as storeEtaData } from '@/redux/etaSlice';
 
 function isEtaModeButton(value: unknown): value is EtaModeButton {
   return typeof value === 'string' && ETA_MODE_BUTTONS.includes(value as EtaModeButton);
@@ -65,19 +64,10 @@ export async function POST(request: NextRequest) {
       names2id,
       etaApi,
       onApplied: ids => {
-        const etaData = { ...store.getState().eta.data };
-        for (const [button, uri] of Object.entries(ids)) {
-          if (!etaData[uri]) continue;
-          const isActive = button === targetButton;
-          etaData[uri] = {
-            ...etaData[uri],
-            value: isActive ? EtaPos.EIN : EtaPos.AUS,
-            strValue: isActive ? EtaText.EIN : EtaText.AUS,
-          };
-        }
-        store.dispatch(storeEtaData(etaData));
+        const service = BackgroundService.getInstance();
+        service.applyConfirmedHeatingMode({ targetButton, buttonIds: ids });
         if (isManual) {
-          BackgroundService.getInstance().setManualOverride(targetButton !== EtaButtons.AA);
+          service.setManualOverride(targetButton !== EtaButtons.AA);
         }
       },
     });
