@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
+import DetailTabs from '@/components/DetailTabs';
 import { useSelector } from 'react-redux';
 import { RootState } from '@/redux/index';
 import { MenuNode } from '@/types/menu';
@@ -24,7 +25,8 @@ interface EtaTabProps {
 export default function EtaTab({ menuItems = [] }: EtaTabProps) {
   const { values, loading, error, fetchValues, cleanupAllAbortControllers } = useEtaData();
   const config = useSelector((state: RootState) => state.config.data);
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [requestedIndex, setRequestedIndex] = useState(0);
+  const selectedIndex = requestedIndex < menuItems.length ? requestedIndex : 0;
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
 
@@ -137,84 +139,63 @@ export default function EtaTab({ menuItems = [] }: EtaTabProps) {
           <ArrowPathIcon className={`w-5 h-5 ${isRefreshing ? 'animate-spin' : ''}`} />
         </button>
       </div>
-      <div>
-        <div className="tabs__list tabs__list--sticky" role="tablist" aria-label="ETA categories">
-          {menuItems.map((category, categoryIndex) => (
-            <button
-              key={`tab-${categoryIndex}-${category.name}`}
-              onClick={() => setSelectedIndex(categoryIndex)}
-              className={`tabs__button ${selectedIndex === categoryIndex ? 'tabs__button--active' : ''}`}
-              role="tab"
-              id={`tab-eta-${categoryIndex}`}
-              aria-selected={selectedIndex === categoryIndex}
-              aria-controls={`panel-eta-${categoryIndex}`}
-              tabIndex={selectedIndex === categoryIndex ? 0 : -1}
-              title={category.name}
-            >
-              <span className="tabs__icon">{getTabIcon(category.name)}</span>
-              <span className="tabs__label">{category.name}</span>
-            </button>
-          ))}
-        </div>
-        <div>
-          {menuItems.map((category, categoryIndex) => (
-            <div
-              key={`panel-${categoryIndex}-${category.name}`}
-              className="tabs__panel"
-              id={`panel-eta-${categoryIndex}`}
-              role="tabpanel"
-              aria-labelledby={`tab-eta-${categoryIndex}`}
-              hidden={selectedIndex !== categoryIndex}
-            >
-              <div className="space-y-4">
-                {category.children?.map((item, itemIndex) => {
-                  const itemId = `${categoryIndex}-${itemIndex}-${item.name}`;
-                  return (
-                    <div key={itemId} className="bg-raised rounded-lg p-4 border">
-                      <h3 className="text-lg font-medium text-strong mb-2">
-                        {item.name}
-                        {item.uri && (
-                          <div className="flex items-center space-x-2 mt-1">
-                            {loading[item.uri] ? (
-                              <span className="text-muted">Laden…</span>
-                            ) : error[item.uri] ? (
-                              <span className="text-danger">{error[item.uri]}</span>
-                            ) : values[item.uri] ? (
-                              renderValue(values[item.uri], item.name)
-                            ) : null}
-                          </div>
-                        )}
-                      </h3>
-                      <div className="space-y-2">
-                        {item.children?.map((subItem, subIndex) => {
-                          const subItemId = `${itemId}-${subIndex}`;
-                          return (
-                            <div
-                              key={subItemId}
-                              className="flex items-center justify-between text-sm"
-                            >
-                              <span className="text-muted">{subItem.name}</span>
-                              <div className="flex items-center space-x-2">
-                                {loading[subItem.uri] ? (
-                                  <span className="text-muted">Laden…</span>
-                                ) : error[subItem.uri] ? (
-                                  <span className="text-danger">{error[subItem.uri]}</span>
-                                ) : values[subItem.uri] ? (
-                                  renderValue(values[subItem.uri], subItem.name)
-                                ) : null}
-                              </div>
+      <DetailTabs
+        label="ETA-Kategorien"
+        selectedIndex={selectedIndex}
+        onSelect={setRequestedIndex}
+        tabs={menuItems.map((category, categoryIndex) => ({
+          key: `${categoryIndex}-${category.name}`,
+          label: category.name,
+          icon: getTabIcon(category.name),
+          content: (
+            <div className="space-y-4">
+              {category.children?.map((item, itemIndex) => {
+                const itemId = `${categoryIndex}-${itemIndex}-${item.name}`;
+                return (
+                  <div key={itemId} className="bg-raised rounded-lg p-4 border">
+                    <h3 className="text-lg font-medium text-strong mb-2">
+                      {item.name}
+                      {item.uri && (
+                        <div className="flex items-center space-x-2 mt-1">
+                          {loading[item.uri] ? (
+                            <span className="text-muted">Laden…</span>
+                          ) : error[item.uri] ? (
+                            <span className="text-danger">{error[item.uri]}</span>
+                          ) : values[item.uri] ? (
+                            renderValue(values[item.uri], item.name)
+                          ) : null}
+                        </div>
+                      )}
+                    </h3>
+                    <div className="space-y-2">
+                      {item.children?.map((subItem, subIndex) => {
+                        const subItemId = `${itemId}-${subIndex}`;
+                        return (
+                          <div
+                            key={subItemId}
+                            className="flex items-center justify-between text-sm"
+                          >
+                            <span className="text-muted">{subItem.name}</span>
+                            <div className="flex items-center space-x-2">
+                              {loading[subItem.uri] ? (
+                                <span className="text-muted">Laden…</span>
+                              ) : error[subItem.uri] ? (
+                                <span className="text-danger">{error[subItem.uri]}</span>
+                              ) : values[subItem.uri] ? (
+                                renderValue(values[subItem.uri], subItem.name)
+                              ) : null}
                             </div>
-                          );
-                        })}
-                      </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+                );
+              })}
             </div>
-          ))}
-        </div>
-      </div>
+          ),
+        }))}
+      />
     </div>
   );
 }

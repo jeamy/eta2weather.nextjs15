@@ -1,22 +1,56 @@
-.home { min-height: 100vh; }
-.home__main { display: flex; flex-direction: column; gap: 16px; padding-block: 26px 50px; }
-.homeHero__heading { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
-.homeHero__eyebrow { margin: 0 0 3px; color: var(--color-primary); font: 700 11px/1.3 var(--font-mono); letter-spacing: .11em; text-transform: uppercase; }
-.homeHero h1 { margin: 0; color: var(--color-text-strong); font-size: clamp(24px, 3vw, 38px); line-height: 1.12; letter-spacing: -.035em; }
-.homeHero__updated { color: var(--color-muted); font-size: 12px; white-space: nowrap; }
-.homeHero__grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
-.homeKpi { min-height: 116px; padding: 14px 15px; border: 1px solid var(--color-line); border-radius: 13px; background: var(--color-surface); box-shadow: var(--shadow); }
-.homeKpi__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--color-muted); font-size: 12px; }
-.homeKpi__head i { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--color-primary); background: var(--color-soft); font-style: normal; }
-.homeKpi__value { margin-top: 8px; color: var(--color-text-strong); font: 720 25px/1.1 var(--font-mono); letter-spacing: -.04em; }
-.homeKpi__value.is-good { color: var(--color-success); } .homeKpi__value.is-warning { color: var(--color-warning); } .homeKpi__value.is-info { color: var(--color-info); }
-.homeKpi__meta { margin-top: 5px; color: var(--color-muted); font-size: 11px; }
-.homeKpi__progress { display: block; width: 100%; height: 7px; margin-top: 5px; overflow: hidden; appearance: none; border: 0; border-radius: 99px; background: var(--color-raised-2); }
-.homeKpi__progress::-webkit-progress-bar { border-radius: 99px; background: var(--color-raised-2); }
-.homeKpi__progress::-webkit-progress-value { border-radius: 99px; background: var(--color-success); }
-.homeKpi__progress::-moz-progress-bar { border-radius: 99px; background: var(--color-success); }
-.home__controlGrid { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
-.home__detailsGrid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(360px, .8fr); gap: 16px; align-items: start; }
+.home { --cockpit-gap: clamp(12px, 1.65vw, 22px); }
+.home__main, .home__section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cockpit-gap); min-width: 0; }
+.home__main { padding-block: clamp(20px, 3vw, 44px) 36px; }
+.home [id] { scroll-margin-block-start: 5rem; }
+.home__heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; }
+.home__heading h1 { margin: 0; color: var(--color-text-strong); font-size: clamp(1.65rem, 3.2vw, 2.85rem); line-height: 1.08; letter-spacing: -.045em; }
+.home__primaryGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--cockpit-gap); }
+.home__primaryGrid > section { display: grid; min-width: 0; }
+.wifiSummaryCard__footer { justify-content: flex-start; }
+.homeHero__grid { display: grid; grid-template-columns: minmax(0, 1.38fr) minmax(0, 1fr); gap: var(--cockpit-gap); }
+.homeHero__cardHead, .home__sectionHeading { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; }
+.homeHero__cardHead h2, .home__sectionHeading h2 { margin: 0; font-size: clamp(1.05rem, 2vw, 1.3rem); font-weight: 720; letter-spacing: -.02em; }
+.homeSource { display: inline-flex; gap: .4em; align-items: center; border: 1px solid var(--color-line); border-radius: 999px; padding: 3px 8px; color: var(--color-muted); font-size: .76rem; font-weight: 650; }
+.homeSource::before { content: ''; width: .44rem; height: .44rem; border-radius: 50%; background: currentColor; }
+.homeSource[data-state="live"] { color: var(--color-success); }
+.homeSource[data-state="warning"] { color: var(--color-warning); }
+.homeClimate { min-width: 0; border-radius: var(--radius); padding: clamp(14px, 2.2vw, 28px); background: color-mix(in srgb, #203b32 87%, var(--color-b)); color: #f3fbf5; }
+.homeClimate .homeSource { color: #e5eee7; border-color: #9ab5a5; }
+.homeClimate .homeSource[data-state="live"] { color: #dbf5bf; }
+.homeClimate .homeSource[data-state="warning"] { color: #ffdda0; }
+.homeClimate__reading { margin-block: clamp(13px, 2vw, 22px); }
+.homeClimate__value { font-size: clamp(2.8rem, 7vw, 5.2rem); line-height: 1.04; font-weight: 670; letter-spacing: -.075em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.homeClimate__value small { color: #d3efb4; font-size: .42em; letter-spacing: -.04em; vertical-align: 0.6em; }
+.homeClimate__label, .homeClimate__stats dt { color: #d1e6d9; font-size: .8rem; }
+.homeClimate__warning { color: #ffdda0; font-size: .84rem; margin-top: 6px; }
+.homeClimate__stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; border-top: 1px solid #6f9080; padding-top: 11px; }
+.homeClimate__stats dd { margin: 2px 0 0; font-size: clamp(.88rem, 2.2vw, 1.25rem); font-weight: 700; font-variant-numeric: tabular-nums; }
+.homeSystem { padding: clamp(14px, 2.2vw, 28px); min-width: 0; }
+.homeSystem__mode { margin-block: 14px; }
+.homeSystem__mode > span, .homeSystem__stats dt { color: var(--color-muted); font-size: .82rem; }
+.homeSystem__mode strong { display: block; color: var(--color-text-strong); font-size: clamp(1.3rem, 3vw, 2rem); letter-spacing: -.035em; overflow-wrap: anywhere; }
+.homeSystem__notice { color: var(--color-warning); font-size: .84rem; }
+.homeSystem__stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 9px; }
+.homeSystem__stats > div { min-width: 0; border-top: 1px solid var(--color-line); padding-top: 7px; }
+.homeSystem__stats dd { margin: 2px 0 0; font-weight: 700; overflow-wrap: anywhere; }
+.homeSystem__slider meter { display: block; width: 100%; max-width: 12rem; height: 9px; }
+.home__jump { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.home__jump a { display: inline-flex; align-items: center; min-height: 44px; padding: 5px 12px; border: 1px solid var(--color-line); border-radius: 8px; color: var(--color-text); background: var(--color-surface); font-size: .87rem; font-weight: 650; text-decoration: none; }
+.home__jump a:hover { background: var(--color-raised); text-decoration: underline; }
+.home__detailsGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--cockpit-gap); align-items: start; }
+.home__detailsGrid > * { min-width: 0; }
+.schedule__days { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 10px; align-items: start; }
+.etaModePanel { margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--color-line); }
+.etaModePanel__summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; color: var(--color-text-strong); list-style: none; cursor: pointer; }
+.etaModePanel__summary::-webkit-details-marker { display: none; }
+.etaModePanel__summary > span { color: var(--color-muted); font-size: .8rem; }
+.etaModePanel__chev { display: inline-block; margin-left: 4px; font-style: normal; }
+.etaModePanel[open] .etaModePanel__chev { transform: rotate(180deg); }
+.etaModeGrid { display: flex; flex-wrap: wrap; gap: 6px; }
+.etaModeItem { flex: 1; min-height: 44px; padding: 6px 9px; border: 1px solid var(--color-line-strong); border-radius: 9px; background: var(--color-surface); color: var(--color-text-strong); font-weight: 650; cursor: pointer; }
+.etaModeItem:hover:not(:disabled) { background: var(--color-raised); }
+.etaModeItem--active { border-color: var(--color-primary); box-shadow: inset 0 0 0 1px var(--color-primary); background: var(--color-soft); }
+.etaModeItem:disabled { opacity: .65; cursor: wait; }
 .etaControlCard .alert { display: flex; align-items: center; gap: 12px; }
 .etaControlCard .alert .btn { margin-left: auto; }
 .etaControlCard .grid { gap: 0; }
@@ -27,16 +61,6 @@
 .etaConfirmDialog h2 { margin: 0 0 10px; color: var(--color-text-strong); font-size: 20px; }
 .etaConfirmDialog p { margin: 0; line-height: 1.5; }
 .etaConfirmDialog__actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
-.etaModePanel { margin-top: 16px; padding-top: 8px; border-top: 1px solid var(--color-line); }
-.etaModePanel__summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; color: var(--color-text-strong); list-style: none; cursor: pointer; }
-.etaModePanel__summary::-webkit-details-marker { display: none; }
-.etaModePanel__summary > span { color: var(--color-muted); font-size: 11px; }
-.etaModePanel__chev { display: inline-block; margin-left: 4px; font-style: normal; transition: transform .2s; }
-.etaModePanel[open] .etaModePanel__chev { transform: rotate(180deg); }
-.etaModeGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 7px; margin-top: 4px; margin-bottom: 4px; }
-.etaModeItem { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; padding: 9px 10px; border: 1px solid var(--color-line); border-radius: 10px; background: var(--color-raised); }
-.etaModeItem--active { border-color: color-mix(in srgb, var(--color-primary) 65%, var(--color-line)); background: var(--color-soft); }
-.etaModeItem__label { overflow: hidden; color: var(--color-text); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .configCard .space-y-4 > * { min-height: 45px; padding-block: 5px; border-bottom: 1px solid var(--color-line); }
 .configCard .space-y-4 > *:last-child { border-bottom: 0; }
 .wifiSummaryCard .space-y-3 .flex.justify-between { min-height: 40px; border-bottom: 1px solid var(--color-line); }
@@ -44,8 +68,23 @@
 .configCard .technical-paths { margin-top: 4px; padding-top: 8px; border-top: 1px solid var(--color-line); }
 .configCard .technical-paths summary { min-height: 32px; color: var(--color-muted); font-size: .85em; cursor: pointer; }
 .configCard .technical-paths[open] summary { margin-bottom: 8px; }
-.home__footer { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 8px; padding-top: 20px; border-top: 1px solid var(--color-line); color: var(--color-muted); font-size: 12px; }
-.home__footer .header__brand { color: var(--color-primary); }
-@media (max-width: 1180px) { .homeHero__grid { grid-template-columns: repeat(3, 1fr); } .home__controlGrid, .home__detailsGrid { grid-template-columns: 1fr 1fr; } }
-@media (max-width: 760px) { .home__main { padding-block: 18px 36px; } .homeHero__heading { align-items: start; flex-direction: column; } .homeHero__updated { white-space: normal; } .homeHero__grid { grid-template-columns: 1fr 1fr; } .home__controlGrid, .home__detailsGrid { grid-template-columns: 1fr; } .etaControlCard .alert { align-items: flex-start; flex-wrap: wrap; } .etaControlCard .alert .btn { margin-left: 0; } .etaModePanel__summary { align-items: start; flex-direction: column; gap: 2px; min-height: 0; padding-block: 8px; } }
-@media (max-width: 430px) { .homeHero__grid { grid-template-columns: 1fr; } .etaModeGrid { grid-template-columns: 1fr; } }
+.configCard .technical-paths > * + * { padding-block: 5px; }
+.home__footer { text-align: center; padding: 15px 0 22px; border-top: 1px solid var(--color-line); color: var(--color-muted); font-size: .82rem; }
+.home__footer a { color: inherit; text-decoration: underline; }
+@media (max-width: 1040px) {
+  .home__primaryGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home__primaryGrid > #heizbetrieb { grid-column: 1 / -1; }
+}
+@media (max-width: 920px) { .home__detailsGrid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 670px) {
+  .home__primaryGrid { grid-template-columns: minmax(0, 1fr); }
+  .home__primaryGrid .configCard > .space-y-4 > :not(:last-child) { margin-block-end: 4px; }
+  .homeHero__grid { grid-template-columns: minmax(0, 1fr); }
+  .etaControlCard .alert { align-items: flex-start; flex-wrap: wrap; }
+  .etaControlCard .alert .btn { margin-left: 0; }
+}
+@media (max-width: 470px) {
+  .etaControlCard .card__header { flex-wrap: wrap; }
+  .etaControlCard .source-pill { margin-left: 0; white-space: normal; }
+  .homeClimate__stats dd { overflow-wrap: anywhere; }
+}

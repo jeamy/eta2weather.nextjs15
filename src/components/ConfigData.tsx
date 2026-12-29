@@ -565,18 +565,6 @@ const ConfigData: React.FC = () => {
                 {renderDeltaOverrideToggle()}
                 {renderDeltaTemperature()}
                 {renderEditableValue(ConfigKeys.T_MIN, 'Minimumtemperatur', 10, 25, 0.5, '°C')}
-                {renderEditableValue(
-                    ConfigKeys.T_UPDATE_TIMER,
-                    'Updates',
-                    0,
-                    10,
-                    0.5,
-                    ' min',
-                    {
-                        fromStorage: convertMsToMinutes,
-                        toStorage: convertMinutesToMs
-                    }
-                )}
                 {renderManualOverride()}
                 <div className="flex justify-between items-center">
                     <span className="font-medium">Nächstes Update:</span>
@@ -607,9 +595,21 @@ const ConfigData: React.FC = () => {
                         </span>
                     </div>
                 </div>
-                {renderEditableText(ConfigKeys.S_ETA, 'Eta Server')}
                 <details className="technical-paths">
-                    <summary>Technische Konfigurationspfade</summary>
+                    <summary>Technische Einstellungen</summary>
+                    {renderEditableText(ConfigKeys.S_ETA, 'ETA-Server')}
+                    {renderEditableValue(
+                        ConfigKeys.T_UPDATE_TIMER,
+                        'Abfrageintervall',
+                        0,
+                        10,
+                        0.5,
+                        ' min',
+                        {
+                            fromStorage: convertMsToMinutes,
+                            toStorage: convertMinutesToMs
+                        }
+                    )}
                     <div className="flex flex-col space-y-1">
                         <div className="flex justify-between items-center">
                             <span className="font-medium">ETA Konfiguration:</span>

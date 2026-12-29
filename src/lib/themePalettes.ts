@@ -34,17 +34,26 @@ export const THEME_PALETTES: ThemePalette[] = [
   { id: 'violet_mono', label: 'Violett-Mono', dark: { a: '#B389FF', b: '#3A1729', c: '#7D5AC7' }, light: { a: '#6E45B8', b: '#D7B6C8', c: '#53308D' } },
 ];
 
-function contrastInk(hex: string): '#101010' | '#ffffff' {
+function contrastInk(hex: string): '#000000' | '#ffffff' {
   const channels = [1, 3, 5].map(offset => {
     const value = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
     return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
   });
   const luminance = 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
-  return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? '#101010' : '#ffffff';
+  // At least one of pure black and white reaches WCAG AA (4.5:1) on an opaque color.
+  return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? '#000000' : '#ffffff';
 }
 
+// Resolve the foreground once and serialize the same values for the pre-hydration script.
+const palettesWithInk = THEME_PALETTES.map(palette => ({
+  id: palette.id,
+  dark: { ...palette.dark, ink: contrastInk(palette.dark.a) },
+  light: { ...palette.light, ink: contrastInk(palette.light.a) },
+}));
+
 export function applyTheme(mode: ThemeMode, paletteId: string): void {
-  const palette = THEME_PALETTES.find(item => item.id === paletteId) ?? THEME_PALETTES[0];
+  const palette = palettesWithInk.find(item => item.id === paletteId) ??
+    palettesWithInk.find(item => item.id === DEFAULT_PALETTE_ID) ?? palettesWithInk[0];
   const colors = palette[mode];
   const root = document.documentElement;
   root.dataset.mode = mode;
@@ -52,11 +61,11 @@ export function applyTheme(mode: ThemeMode, paletteId: string): void {
   root.style.setProperty('--color-a', colors.a);
   root.style.setProperty('--color-b', colors.b);
   root.style.setProperty('--color-c', colors.c);
-  root.style.setProperty('--accent-ink', palette.id === 'jade_mono' || palette.id === 'classic_amber' ? '#ffffff' : contrastInk(colors.a));
+  root.style.setProperty('--accent-ink', colors.ink);
 }
 
 export function themeInitScript(): string {
-  return `(function(){try{var palettes=${JSON.stringify(THEME_PALETTES)};` +
+  return `(function(){try{var palettes=${JSON.stringify(palettesWithInk)};` +
     `var m=localStorage.getItem(${JSON.stringify(THEME_MODE_KEY)});` +
     `var mode=(m==='dark'||m==='light')?m:(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark');` +
     `var pid=localStorage.getItem(${JSON.stringify(THEME_PALETTE_KEY)});` +
@@ -65,10 +74,7 @@ export function themeInitScript(): string {
     `if(!p)p=palettes[0];` +
     `var c=p[mode];var root=document.documentElement;root.dataset.mode=mode;root.dataset.palette=p.id;` +
     `root.style.setProperty('--color-a',c.a);root.style.setProperty('--color-b',c.b);root.style.setProperty('--color-c',c.c);` +
-    `var rgb=[1,3,5].map(function(o){var v=parseInt(c.a.slice(o,o+2),16)/255;return v<=0.04045?v/12.92:Math.pow((v+0.055)/1.055,2.4);});` +
-    `var lum=0.2126*rgb[0]+0.7152*rgb[1]+0.0722*rgb[2];` +
-    `var ink=(lum+0.05)/0.05>=1.05/(lum+0.05)?'#101010':'#ffffff';` +
-    `root.style.setProperty('--accent-ink',(p.id==='jade_mono'||p.id==='classic_amber')?'#ffffff':ink);` +
+    `root.style.setProperty('--accent-ink',c.ink);` +
     `}catch(e){}})();`;
 }
 

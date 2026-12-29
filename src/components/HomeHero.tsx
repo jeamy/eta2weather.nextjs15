@@ -1,162 +1,110 @@
-"use client";
+'use client';
 
-import { useMemo } from "react";
-import { useSelector } from "react-redux";
-import { RootState } from "@/redux";
-import { ConfigKeys } from "@/reader/functions/types-constants/ConfigConstants";
-import { ETA_MODE_LABELS, EtaButtons } from "@/reader/functions/types-constants/EtaConstants";
-import { EtaConstants as EtaConstKeys, defaultNames2Id } from "@/reader/functions/types-constants/Names2IDconstants";
-import { getEtaModeState } from "@/lib/etaModeState";
-import { parseNum } from "@/utils/numberParser";
-import { calculateLiveTemperatureDiff } from "@/utils/temperatureCalculations";
+import React, { useMemo } from 'react';
+import { useAppSelector } from '@/redux/hooks';
+import { ConfigKeys } from '@/reader/functions/types-constants/ConfigConstants';
+import { ETA_MODE_LABELS } from '@/reader/functions/types-constants/EtaConstants';
+import { EtaConstants } from '@/reader/functions/types-constants/Names2IDconstants';
+import { getEtaModeState } from '@/lib/etaModeState';
+import { parseNum } from '@/utils/numberParser';
+import { calculateLiveTemperatureDiff } from '@/utils/temperatureCalculations';
 
-function formatTime(ts: number): string {
-  if (!ts) return "-";
-  try {
-    return new Date(ts).toLocaleString("de-DE", {
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-    });
-  } catch {
-    return "-";
-  }
+const temperature = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const percent = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+const signedTemperature = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+const time = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const asTemperature = (value: number | null) => value === null ? '–' : `${temperature.format(value)} °C`;
+
+function hasMeasurementTime(value: number) {
+  return value > 0 && Number.isFinite(new Date(value).getTime());
 }
 
 export default function HomeHero() {
-  const wifi = useSelector((s: RootState) => s.wifiAf83.data);
-  const config = useSelector((s: RootState) => s.config.data);
-  const eta = useSelector((s: RootState) => s.eta.data);
-  const etaIsStale = useSelector((s: RootState) => s.eta.isStale);
-  const etaControlReady = useSelector((s: RootState) => s.eta.controlDataReady);
-
-  const sliderPercent = useMemo(() => {
-    const slider = Object.values(eta || {}).find(item => item.short === EtaConstKeys.SCHIEBERPOS);
-    const value = parseNum(slider?.strValue);
-    return value !== null && Number.isFinite(value) ? value : null;
+  const wifi = useAppSelector(state => state.wifiAf83.data);
+  const config = useAppSelector(state => state.config.data);
+  const eta = useAppSelector(state => state.eta.data);
+  const etaIsStale = useAppSelector(state => state.eta.isStale);
+  const etaControlReady = useAppSelector(state => state.eta.controlDataReady);
+  const etaValues = useMemo(() => {
+    const byShort = new Map(Object.values(eta).map(entry => [entry.short, entry]));
+    const flow = byShort.get(EtaConstants.VORLAUFTEMP);
+    const outside = byShort.get(EtaConstants.AUSSENTEMP);
+    const switching = byShort.get(EtaConstants.SCHALTZUSTAND);
+    return {
+      slider: parseNum(byShort.get(EtaConstants.SCHIEBERPOS)?.strValue),
+      flow: parseNum(flow?.strValue),
+      outdoor: parseNum(outside?.strValue) ?? parseNum(outside?.value),
+      switching: switching?.strValue?.trim() || null,
+      mode: getEtaModeState(eta),
+    };
   }, [eta]);
 
-  const diffIndoorSoll = useMemo(() => {
-    if (!wifi?.time) return null;
-    const tSoll = Number(config?.[ConfigKeys.T_SOLL] ?? NaN);
-    const tDelta = Number(config?.[ConfigKeys.T_DELTA] ?? NaN);
-    const indoor = Number(wifi?.indoorTemperature ?? NaN);
-    
-    return calculateLiveTemperatureDiff(tSoll, tDelta, indoor);
-  }, [config, wifi]);
-
-  const indoorOk = useMemo(() => {
-    if (!wifi?.time) return null;
-    const min = Number((config as any)?.[ConfigKeys.T_MIN]);
-    const ind = Number(wifi?.indoorTemperature);
-    if (!Number.isFinite(min) || !Number.isFinite(ind)) return null;
-    return ind >= min;
-  }, [config, wifi]);
-
-  const activeButton = useMemo(() => getEtaModeState(eta).activeButton, [eta]);
-  const mode = activeButton ? ETA_MODE_LABELS[activeButton] : null;
-  const sliderDisplay = sliderPercent === null
-    ? '–'
-    : `${sliderPercent > 0 ? '+' : ''}${String(sliderPercent).replace('.', ',')} %`;
-
-  const etaOutdoor = useMemo(() => {
-    try {
-      const id = defaultNames2Id[EtaConstKeys.AUSSENTEMP]?.id;
-      const node = id ? (eta as any)?.[id] : undefined;
-      let n = parseNum(node?.strValue) ?? parseNum(node?.value);
-      if (n == null) {
-        // Fallback: scan entries for short === 'AT'
-        for (const [, item] of Object.entries((eta as any) || {})) {
-          if ((item as any)?.short === EtaConstKeys.AUSSENTEMP) {
-            n = parseNum((item as any)?.strValue) ?? parseNum((item as any)?.value);
-            if (n != null) break;
-          }
-        }
-      }
-      return n;
-    } catch {
-      return null;
-    }
-  }, [eta]);
-
-  const wifiOutdoor = useMemo(() => {
-    if (!wifi?.time) return null;
-    const n = Number(wifi?.temperature);
-    return Number.isFinite(n) ? n : null;
-  }, [wifi]);
-
-  const outdoorDiffSigned = useMemo(() => {
-    if (etaOutdoor == null || wifiOutdoor == null) return null;
-    const diff = etaOutdoor - wifiOutdoor; // - => WiFi wärmer als ETA, + => WiFi kälter
-    return Math.round(diff * 10) / 10; // Round to 0.1°C to avoid floating point precision issues
-  }, [etaOutdoor, wifiOutdoor]);
-
-  const deltaOverrideEnabled = config?.[ConfigKeys.DELTA_OVERRIDE] === 'true';
-
-  const schaltzustand = useMemo(() => {
-    try {
-      // Find SZ (Schaltzustand) entry
-      for (const [, item] of Object.entries((eta as any) || {})) {
-        if ((item as any)?.short === 'SZ') {
-          const strVal = (item as any)?.strValue;
-          const numVal = (item as any)?.value;
-          return strVal && strVal.trim() !== '' ? strVal : (numVal !== undefined && numVal !== null ? String(numVal) : null);
-        }
-      }
-      return null;
-    } catch {
-      return null;
-    }
-  }, [eta]);
+  const hasWifi = hasMeasurementTime(wifi.time);
+  const indoor = hasWifi && Number.isFinite(wifi.indoorTemperature) ? wifi.indoorTemperature : null;
+  const outdoor = hasWifi && Number.isFinite(wifi.temperature) ? wifi.temperature : null;
+  const setpoint = parseNum(config[ConfigKeys.T_SOLL]);
+  const minimum = parseNum(config[ConfigKeys.T_MIN]);
+  const delta = parseNum(config[ConfigKeys.T_DELTA]);
+  const difference = setpoint !== null && delta !== null && indoor !== null
+    ? calculateLiveTemperatureDiff(setpoint, delta, indoor) : null;
+  const etaAvailable = Object.keys(eta).length > 0;
+  const { mode, slider } = etaValues;
+  const modeName = mode.activeButton ? ETA_MODE_LABELS[mode.activeButton] : null;
+  const sliderLabel = slider === null ? '–' : `${percent.format(slider)} %`;
 
   return (
-    <section className="homeHero" aria-label="Anlagenübersicht">
-      <div className="homeHero__heading">
-        <div>
-          <p className="homeHero__eyebrow">Anlagenübersicht</p>
-          <h1>Heizung und Raumklima auf einen Blick</h1>
-        </div>
-        <span className="homeHero__updated">Letztes Update: {formatTime(wifi?.time)}</span>
-      </div>
+    <section className="homeHero" aria-label="Raumklima und Anlagenzustand">
       <div className="homeHero__grid">
-        <article className="homeKpi" title="Innentemperatur">
-          <div className="homeKpi__head"><span>Innen</span><i>⌂</i></div>
-          <div className={`homeKpi__value ${indoorOk === true ? 'is-good' : indoorOk === false ? 'is-warning' : ''}`}>{wifi?.time ? `${Number(wifi.indoorTemperature).toFixed(1)} °C` : '–'}</div>
-          <div className="homeKpi__meta">Wohnbereich</div>
-        </article>
-        <article className="homeKpi" title="Außentemperatur WiFi">
-          <div className="homeKpi__head"><span>Außen · WiFi</span><i>☁</i></div>
-          <div className="homeKpi__value">{wifi?.time ? `${Number(wifi.temperature).toFixed(1)} °C` : '–'}</div>
-          <div className="homeKpi__meta">{!wifi?.time ? 'Warte auf Daten' : wifi.stale ? 'Sensor veraltet' : 'Sensor aktuell'}</div>
-        </article>
-        <article className="homeKpi" title="Differenz Indoor/Soll">
-          <div className="homeKpi__head"><span>Indoor / Soll</span><i>△</i></div>
-          <div className={`homeKpi__value ${diffIndoorSoll !== null && diffIndoorSoll < 0 ? 'is-good' : 'is-info'}`}>{diffIndoorSoll !== null ? `${diffIndoorSoll > 0 ? '+' : ''}${diffIndoorSoll.toFixed(2)} °C` : '–'}</div>
-          <div className="homeKpi__meta">positiv = kälter als Soll</div>
-        </article>
-        <article className="homeKpi" title="Von der ETA gemeldete Schieberposition">
-          <div className="homeKpi__head"><span>Schieber</span><i>↔</i></div>
-          <div className="homeKpi__value">{sliderDisplay}</div>
-          {sliderPercent !== null && (
-            <progress className="homeKpi__progress" max={200} value={Math.max(0, Math.min(200, sliderPercent + 100))}
-              aria-label="ETA-Schieberposition" aria-valuetext={sliderDisplay} />
-          )}
-          <div className="homeKpi__meta">
-            {mode ? `${mode} aktiv` : 'Modus unbekannt'}{etaIsStale ? ' · ETA-Abruf veraltet/unvollständig' : !etaControlReady ? ' · Regelung pausiert' : ''}
+        <section className="homeClimate" aria-labelledby="cockpit-climate">
+          <div className="homeHero__cardHead">
+            <h2 id="cockpit-climate">Raumklima</h2>
+            <span className="homeSource" data-state={!hasWifi ? 'empty' : wifi.stale ? 'warning' : 'live'}>
+              {!hasWifi ? 'Warte auf Daten' : wifi.stale ? 'WiFi · veraltet' : 'WiFi · aktuell'}
+            </span>
           </div>
-        </article>
-        <article className="homeKpi" title="Betriebsmodus">
-          <div className="homeKpi__head"><span>Betriebsmodus</span><i>A</i></div>
-          <div className={`homeKpi__value ${activeButton === EtaButtons.AA ? 'is-good' : 'is-warning'}`}>{mode ?? '–'}</div>
-          <div className="homeKpi__meta">{schaltzustand ?? 'ETA-Tastenstatus'}{etaIsStale ? ' · ETA-Abruf veraltet/unvollständig' : ''}</div>
-        </article>
-        <article className="homeKpi" title="Differenz ETA/WiFi Außentemperatur">
-          <div className="homeKpi__head"><span>ETA / WiFi außen</span><i>≋</i></div>
-          <div className="homeKpi__value">{outdoorDiffSigned !== null ? `${outdoorDiffSigned > 0 ? '+' : ''}${outdoorDiffSigned.toFixed(1)} °` : '–'}</div>
-          <div className="homeKpi__meta">
-            {etaOutdoor !== null && wifiOutdoor !== null ? `${etaOutdoor.toFixed(1)} ° / ${wifiOutdoor.toFixed(1)} °` : 'Warte auf Daten'} · Delta {deltaOverrideEnabled ? 'manuell' : 'auto'}
+          <div className="homeClimate__reading">
+            <span className="homeClimate__label">Innentemperatur</span>
+            <div className="homeClimate__value">
+              {indoor === null ? '–' : <>{temperature.format(indoor)} <small>°C</small></>}
+            </div>
+            {hasWifi && <span className="homeClimate__label">Letzte Messung: <time dateTime={new Date(wifi.time).toISOString()}>{time.format(wifi.time)} Uhr</time></span>}
+            {indoor !== null && minimum !== null && indoor < minimum && <p className="homeClimate__warning">Unter der Mindesttemperatur ({asTemperature(minimum)})</p>}
           </div>
-        </article>
+          <dl className="homeClimate__stats">
+            <div><dt>Solltemperatur</dt><dd>{asTemperature(setpoint)}</dd></div>
+            <div><dt>Außen · WiFi</dt><dd>{asTemperature(outdoor)}</dd></div>
+            <div><dt title="Positiv = unter dem Regel-Soll (einschließlich Delta)">Abweichung zum Regel-Soll</dt><dd>{difference === null ? '–' : `${signedTemperature.format(difference)} °C`}</dd></div>
+          </dl>
+        </section>
+        <section className="card homeSystem" aria-labelledby="cockpit-system">
+          <div className="homeHero__cardHead">
+            <h2 id="cockpit-system">Anlagenzustand</h2>
+            <span className="homeSource" data-state={!etaAvailable ? 'empty' : etaIsStale ? 'warning' : 'live'}>
+              {!etaAvailable ? 'ETA · keine Daten' : etaIsStale ? 'ETA · veraltet' : 'ETA · aktuell'}
+            </span>
+          </div>
+          <div className="homeSystem__mode">
+            <span>Betriebsmodus{etaAvailable && etaIsStale ? ' · zuletzt bekannt' : ''}</span>
+            <strong>{modeName ?? 'Unbekannt'}</strong>
+            {mode.activeButtons.length > 1 && <p className="homeSystem__notice">Mehrere ETA-Modustasten sind aktiv.</p>}
+            {etaAvailable && (!etaControlReady || etaIsStale) && <p className="homeSystem__notice">
+              {!etaControlReady ? 'Regelung pausiert.' : ''}{etaIsStale ? ' ETA-Abruf veraltet/unvollständig.' : ''}
+            </p>}
+          </div>
+          <dl className="homeSystem__stats">
+            <div><dt>Vorlauf</dt><dd>{asTemperature(etaValues.flow)}</dd></div>
+            <div><dt>Außen · ETA</dt><dd>{asTemperature(etaValues.outdoor)}</dd></div>
+            {etaValues.outdoor !== null && outdoor !== null && (
+              <div><dt>ETA minus WiFi</dt><dd>{signedTemperature.format(etaValues.outdoor - outdoor)} °C</dd></div>
+            )}
+            <div className="homeSystem__slider">
+              <dt>Schieber</dt><dd>{sliderLabel}</dd>
+              {slider !== null && <meter min={-100} max={100} value={Math.max(-100, Math.min(100, slider))}
+                aria-label="ETA-Schieberposition" aria-valuetext={sliderLabel} />}
+            </div>
+            {etaValues.switching && <div><dt>Schaltzustand</dt><dd>{etaValues.switching}</dd></div>}
+          </dl>
+        </section>
       </div>
     </section>
   );

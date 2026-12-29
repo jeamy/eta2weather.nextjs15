@@ -5,6 +5,7 @@ import { Provider } from 'react-redux';
 import ConfigData from '@/components/ConfigData';
 import WifiAf83Data from '@/components/WifiAf83Data';
 import HomeHero from '@/components/HomeHero';
+import Home from '@/app/page';
 import Header from '@/components/Header';
 import HeatingCircuitDialog from '@/components/HeatingCircuitDialog';
 import { MenuPopupValue } from '@/components/MenuPopup';
@@ -39,7 +40,8 @@ console.log('PASS: manual delta displays the dampened value and stale WiFi data 
 
 const initialHtml = renderToStaticMarkup(<Provider store={makeStore()}><HomeHero /></Provider>);
 assert.match(initialHtml, /Warte auf Daten/);
-assert.doesNotMatch(initialHtml, /0\.0 °C/);
+assert.doesNotMatch(initialHtml, /0[.,]0 °C|NaN|Infinity/);
+assert.match(initialHtml, /ETA · keine Daten/);
 
 store.dispatch(storeEta({ test: { id: 'test', parentId: null, value: '1', strValue: '1' } }));
 store.dispatch(setEtaStale(false));
@@ -61,45 +63,56 @@ heroStore.dispatch(setEtaStale(false));
 heroStore.dispatch(setControlDataReady(true));
 const renderHero = () => renderToStaticMarkup(<Provider store={heroStore}><HomeHero /></Provider>);
 let heroHtml = renderHero();
-assert.match(heroHtml, /title="Von der ETA gemeldete Schieberposition"[\s\S]*?-29 %[\s\S]*?Gehen aktiv/);
-assert.match(heroHtml, /title="Betriebsmodus"[\s\S]*?homeKpi__value is-warning">Gehen</);
+assert.match(heroHtml, /<strong>Gehen<\/strong>/);
+assert.match(heroHtml, /Mehrere ETA-Modustasten/);
 assert.match(heroHtml, /aria-valuetext="-29 %"/);
 assert.doesNotMatch(heroHtml, /Regelung pausiert|ETA-Abruf veraltet/);
 
 heroStore.dispatch(setEtaStale(true));
+heroStore.dispatch(storeWifi({
+  time: 1, datestring: '', temperature: 0, indoorTemperature: 15.3, allData: null, stale: true,
+}));
 heroHtml = renderHero();
-assert.match(heroHtml, /-29 %[\s\S]*?Gehen aktiv · ETA-Abruf veraltet\/unvollständig/);
+assert.match(heroHtml, /WiFi · veraltet/);
+assert.match(heroHtml, /Letzte Messung:/);
+assert.match(heroHtml, /Unter der Mindesttemperatur/);
+assert.match(heroHtml, /15,3/);
+assert.match(heroHtml, /Außen · WiFi<\/dt><dd>0,0 °C/);
+assert.match(heroHtml, /ETA · veraltet.*Betriebsmodus · zuletzt bekannt.*Gehen.*ETA-Abruf veraltet\/unvollständig/);
+assert.match(heroHtml, /aria-valuetext="-29 %"/);
 
 heroStore.dispatch(setEtaStale(false));
 heroStore.dispatch(setControlDataReady(false));
 heroHtml = renderHero();
-assert.match(heroHtml, /-29 %[\s\S]*?Gehen aktiv · Regelung pausiert/);
+assert.match(heroHtml, /Regelung pausiert/);
 assert.doesNotMatch(heroHtml, /ETA-Abruf veraltet/);
-
-heroStore.dispatch(storeEta({
-  slider: { id: 'slider', parentId: null, short: EtaConstants.SCHIEBERPOS, value: '-290', strValue: '-29' },
-  auto: { id: 'auto', parentId: null, short: EtaButtons.AA, value: EtaPos.EIN, strValue: 'Ein' },
-}));
-heroStore.dispatch(setEtaStale(false));
-heroStore.dispatch(setControlDataReady(true));
-heroHtml = renderHero();
-assert.match(heroHtml, /-29 %[\s\S]*?Auto aktiv/);
-assert.doesNotMatch(heroHtml, /Gehen aktiv/);
 
 heroStore.dispatch(storeEta({
   slider: { id: 'slider', parentId: null, short: EtaConstants.SCHIEBERPOS, value: '0', strValue: '---' },
   auto: { id: 'auto', parentId: null, short: EtaButtons.AA, value: EtaPos.EIN, strValue: 'Ein' },
 }));
+heroStore.dispatch(setControlDataReady(true));
 heroHtml = renderHero();
-assert.match(heroHtml, /title="Von der ETA gemeldete Schieberposition"[\s\S]*?homeKpi__value">–<\/div>[\s\S]*?Auto aktiv/);
-assert.doesNotMatch(heroHtml, /aria-label="ETA-Schieberposition"/);
+assert.match(heroHtml, /<strong>Auto<\/strong>/);
+assert.match(heroHtml, /Schieber<\/dt><dd>–<\/dd>/);
+assert.doesNotMatch(heroHtml, /ETA-Schieberposition|Mehrere ETA-Modustasten/);
 
 heroStore.dispatch(storeEta({
   slider: { id: 'slider', parentId: null, short: EtaConstants.SCHIEBERPOS, value: '125', strValue: '12,5' },
 }));
 heroHtml = renderHero();
-assert.match(heroHtml, /\+12,5 %[\s\S]*?Modus unbekannt/);
-console.log('PASS: dashboard shows ETA slider and mode, including stale and missing values');
+assert.match(heroHtml, /<strong>Unbekannt<\/strong>/);
+assert.match(heroHtml, /aria-valuetext="\+12,5 %"/);
+console.log('PASS: cockpit uses real ETA and WiFi readings; missing, stale and paused control states are distinct');
+
+const homeHtml = renderToStaticMarkup(
+  <Provider store={heroStore}><EtaDataProvider><ToastProvider><Home /></ToastProvider></EtaDataProvider></Provider>,
+);
+assert.match(homeHtml, /Heizungs-Cockpit.*id="cockpit-climate".*id="cockpit-system".*class="home__primaryGrid".*id="einstellungen".*Regelparameter.*id="wifisensoren".*WiFi-Sensoren.*id="heizbetrieb".*id="zeitplan".*id="messwerte".*id="wifi-details"/);
+assert.match(homeHtml, /href="#wifi-details"[^>]*>Alle WiFi-Messwerte/);
+assert.match(homeHtml, /<details class="technical-paths"><summary>Technische Einstellungen<\/summary>/);
+assert.doesNotMatch(homeHtml, /<main|Beispieldaten/);
+console.log('PASS: climate and system first, then regulation, WiFi and heating, then schedule and details');
 
 const dialog = (target: EtaPos, stale: boolean, busy = false) => renderToStaticMarkup(
   <HeatingCircuitDialog target={target} stale={stale} busy={busy} onCancel={() => undefined} onConfirm={() => undefined} />,

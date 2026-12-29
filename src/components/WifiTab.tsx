@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo, memo, ReactElement } from 'react';
+import DetailTabs from '@/components/DetailTabs';
 import { WifiData } from '@/reader/functions/types-constants/WifiConstants';
 import { deTranslations } from '@/translations/de';
 import { API } from '@/constants/apiPaths';
@@ -166,9 +167,6 @@ function WifiTab({ data }: WifiTabProps) {
     setEditValue('');
   }, []);
 
-  // categoryEntries already computed above
-  // Render panels with hidden attribute for accessibility; avoid computing a separate active entry
-
   const renderChannelName = (channelKey: string) => {
     if (editingChannel === channelKey) {
       return (
@@ -251,69 +249,47 @@ function WifiTab({ data }: WifiTabProps) {
         <h2 className="text-lg font-semibold">WiFi-Details</h2>
       </div>
       {error && <div className="alert alert--error mb-3">{error}</div>}
-      <div>
-        <div className="tabs__list tabs__list--sticky" role="tablist" aria-label="WiFi categories">
-          {categoryEntries.map(([category], index) => (
-            <button
-              key={`tab-wifi-${index}-${category}`}
-              onClick={() => setActiveTab(index)}
-              className={`tabs__button ${activeTab === index ? 'tabs__button--active' : ''}`}
-              role="tab"
-              id={`tab-wifi-${index}`}
-              aria-selected={activeTab === index}
-              aria-controls={`panel-wifi-${index}`}
-              tabIndex={activeTab === index ? 0 : -1}
-              title={category}
-            >
-              <span className="tabs__icon">{categoryIcons[category]}</span>
-              <span className="tabs__label">{category}</span>
-            </button>
-          ))}
-        </div>
-
-        <div>
-          {categoryEntries.map(([category, catData], index) => (
-            <div
-              key={`panel-wifi-${index}-${category}`}
-              className="tabs__panel"
-              id={`panel-wifi-${index}`}
-              role="tabpanel"
-              aria-labelledby={`tab-wifi-${index}`}
-              hidden={activeTab !== index}
-            >
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {category === deTranslations.categories['Channels'] ? (
-                  Object.entries(catData).map(([channelKey, channelValue]) => (
-                    <div key={channelKey} className="p-4 rounded-lg bg-raised border">
-                      <h3 className="text-sm font-medium text-strong mb-2">
-                        {renderChannelName(channelKey)} &nbsp;
+      <DetailTabs
+        label="WiFi-Kategorien"
+        selectedIndex={activeTab}
+        onSelect={setActiveTab}
+        tabs={categoryEntries.map(([category, catData]) => ({
+          key: category,
+          label: category,
+          icon: categoryIcons[category],
+          content: (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {category === deTranslations.categories['Channels'] ? (
+                Object.entries(catData).map(([channelKey, channelValue]) => (
+                  <div key={channelKey} className="p-4 rounded-lg bg-raised border">
+                    <h3 className="text-sm font-medium text-strong mb-2">
+                      {renderChannelName(channelKey)} &nbsp;
+                    </h3>
+                    <div className="space-y-1">
+                      {renderValue(channelValue)}
+                    </div>
+                  </div>
+                ))
+              ) : (
+                Object.entries(catData).map(([key, value]: [string, any]) => {
+                  const translationKey = key.toLowerCase();
+                  const titleTranslation = deTranslations.measurements[translationKey] || key.replace(/_/g, ' ');
+                  return (
+                    <div key={key} className="p-4 rounded-lg bg-raised border">
+                      <h3 className="text-sm font-medium text-strong">
+                        {titleTranslation} &nbsp;
                       </h3>
-                      <div className="space-y-1">
-                        {renderValue(channelValue)}
+                      <div className="mt-2 text-sm text-muted space-y-1">
+                        {renderValue(value)}
                       </div>
                     </div>
-                  ))
-                ) : (
-                  Object.entries(catData).map(([key, value]: [string, any]) => {
-                    const translationKey = key.toLowerCase();
-                    const titleTranslation = deTranslations.measurements[translationKey] || key.replace(/_/g, ' ');
-                    return (
-                      <div key={key} className="p-4 rounded-lg bg-raised border">
-                        <h3 className="text-sm font-medium text-strong">
-                          {titleTranslation} &nbsp;
-                        </h3>
-                        <div className="mt-2 text-sm text-muted space-y-1">
-                          {renderValue(value)}
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
+                  );
+                })
+              )}
             </div>
-          ))}
-        </div>
-      </div>
+          ),
+        }))}
+      />
     </div>
   );
 }
